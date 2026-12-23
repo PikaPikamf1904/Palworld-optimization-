@@ -46,4 +46,4 @@ python3 -m unittest discover -s tests    # PowerShell and Lua tests are skipped 
 python3 packaging/build.py               # packages in dist/, built from the last commit
 ```
 
-[`AGENTS.md`](AGENTS.md) describes the rules for contributors and coding agents. Third-party software is listed in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+`AGENTS.md` in the source repository describes the rules for contributors and coding agents. Third-party software is listed in [`THIRD_PARTY.md`](THIRD_PARTY.md).
