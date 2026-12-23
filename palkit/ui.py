@@ -20,6 +20,13 @@ def say(text):
     print(text, flush=True)
 
 
+def run_as_admin(path):
+    """Open a file with administrator rights. Windows asks the user first."""
+    import ctypes
+    started = 32
+    return ctypes.windll.shell32.ShellExecuteW(None, "runas", str(path), None, str(path.parent), 1) > started
+
+
 class StartKey:
     """A system-wide key press on Windows. Elsewhere, or if the key is taken, Enter is used."""
 

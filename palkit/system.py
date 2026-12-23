@@ -93,6 +93,8 @@ def crash_reports(since=0.0):
 
 def launch_game():
     """Ask Steam to start Palworld. Returns False if that is not possible."""
+    if IS_WINDOWS and windows_pid("steam.exe") is None:
+        return False  # Starting Steam from here would give it, and the game, administrator rights.
     url = f"steam://rungameid/{APP_ID}"
     try:
         if IS_WINDOWS:
@@ -172,13 +174,17 @@ def game_settings(path):
     return found
 
 
-def windows_game_pid():
-    # CSV output matters: the default table cuts names at 25 characters, and this one has 27.
-    output = _run(["tasklist", "/FI", f"IMAGENAME eq {GAME_PROCESS}", "/FO", "CSV", "/NH"])
+def windows_pid(name):
+    # CSV output matters: the default table cuts names at 25 characters, and the game's has 27.
+    output = _run(["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"])
     for row in csv.reader(output.splitlines()):
-        if len(row) > 1 and row[0].lower() == GAME_PROCESS.lower():
+        if len(row) > 1 and row[0].lower() == name.lower():
             return int(row[1])
     return None
+
+
+def windows_game_pid():
+    return windows_pid(GAME_PROCESS)
 
 
 def game_running():

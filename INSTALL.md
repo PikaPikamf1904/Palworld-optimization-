@@ -1,0 +1,60 @@
+# Install, update, uninstall
+
+This is a test package. It has not been released, and nobody has run it on a real Windows gaming PC or a Steam Machine yet.
+
+## Windows 10 or 11
+
+Python and PresentMon are included. Nothing else is needed.
+
+1. Right-click the `.zip` > **Properties** > tick **Unblock** if it is there > OK. Otherwise Windows warns about every file.
+2. Right-click the `.zip` > **Extract All**. A folder such as `Documents\palkit` is fine.
+3. Double-click `Start-Here.cmd` and choose **1. Check this PC**.
+
+Recording frames needs administrator rights, and Windows asks for them when you choose **Benchmark a profile**. To avoid being asked, add your account to the "Performance Log Users" group and sign in again.
+
+## SteamOS and Linux
+
+Needs Python 3.9 or newer and MangoHud. SteamOS should have both; `check` tells you.
+
+1. In Desktop Mode, copy the `.tar.gz` to your home folder and open Konsole there.
+2. `tar xf palkit-*-linux.tar.gz && cd palkit-*/`
+3. `./palkit.sh steamos`, then paste the line it prints into Steam > Palworld > Properties > Launch options.
+4. `./palkit.sh check`
+
+Nothing is installed in the system, so SteamOS updates do not affect it.
+
+## Check the download
+
+`sha256sum -c SHA256SUMS` on Linux. On Windows compare `Get-FileHash file.zip` with the line in `SHA256SUMS`.
+
+## Update
+
+1. Choose **Undo all settings**, or run `palkit remove`.
+2. Extract the new version into a new folder.
+3. Move `results` and `save-backups` across if you want to keep them.
+
+## Uninstall
+
+1. Close Palworld.
+2. Windows: open a terminal in the folder and run `.\palkit uninstall`. Linux: `./palkit.sh uninstall`.
+3. On Linux, clear Palworld's launch options in Steam.
+4. Move `save-backups` out if you want to keep it, then delete the folder.
+
+## What it changes outside its folder
+
+| Place | What | Undone by |
+|---|---|---|
+| Palworld's `Engine.ini` | The settings of the profile you apply | `remove` or `uninstall` |
+| The same folder | `palkit-state.json` while a profile is applied, and `Engine.ini.palkit-backup` | The state file goes with `remove`. The backup may be deleted. |
+
+It never writes to saves or game files, and never sends anything over the network.
+
+## Restore a save copy
+
+palkit never restores saves for you.
+
+1. Close Palworld and turn off Steam Cloud for it.
+2. Run `palkit backup-saves --verify` to check the copy.
+3. Rename the current `SaveGames` folder. Do not delete it yet.
+4. Copy the folder from `save-backups` there and name it `SaveGames`.
+5. Start the game and check the world, then turn Steam Cloud on. If Steam reports a conflict, choose the local files.

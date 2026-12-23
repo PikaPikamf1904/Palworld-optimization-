@@ -6,3 +6,6 @@ __pycache__/
 /server.csv
 PalAmmo-*.txt
 AmmoTest-*
+/dist/
+/save-backups/
+palkit-bundle-*.zip

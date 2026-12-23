@@ -8,7 +8,21 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import TESTED_GAME_VERSION, ammo, backup, bundle, captures, checks, profiles, recorder, report, session, system
+from . import (
+    TESTED_GAME_VERSION,
+    __version__,
+    ammo,
+    backup,
+    bundle,
+    captures,
+    checks,
+    profiles,
+    recorder,
+    report,
+    session,
+    system,
+    ui,
+)
 
 
 def ini_path(args):
@@ -107,6 +121,10 @@ def cmd_steamos(args):
 
 
 def cmd_session(args):
+    if not args.no_check:
+        stoppers = [result for result in checks.run() if result[1] == checks.FAIL]
+        if stoppers:
+            raise session.SessionError("fix this first:\n" + checks.to_text(stoppers))
     if args.restart:
         session.Session.set_aside(args.scenario)
     if args.resume:
@@ -148,9 +166,18 @@ def cmd_backup(args):
     print(f"{'Copied and verified' if new else 'Nothing changed since'} {folder}")
 
 
-MENU = (("Check this PC", ["check"]), ("Benchmark a profile", None), ("Apply a profile", None),
-        ("Undo all settings", ["remove"]), ("Copy my saves to a safe place", ["backup-saves"]),
-        ("Pack results to send to someone", ["bundle"]))
+def cmd_uninstall(args):
+    require_closed()
+    ini = system.config_dir()
+    if args.ini or ini:
+        profiles.remove(ini_path(args))
+    recorder.MANGOHUD_CONF.unlink(missing_ok=True)
+    print("Every setting is undone.")
+    if not system.IS_WINDOWS:
+        print("In Steam, clear Palworld's launch options.")
+    if backup.newest():
+        print(f"Your save copies are in {backup.BACKUPS}. Move them out if you want to keep them.")
+    print(f"Now delete this folder: {recorder.ROOT}")
 
 
 def ask_profile():
@@ -160,28 +187,41 @@ def ask_profile():
     return names[int(choice) - 1] if choice.isdigit() and 0 < int(choice) <= len(names) else None
 
 
+def menu_apply():
+    return ["apply", name] if (name := ask_profile()) else None
+
+
+def menu_benchmark():
+    if not checks.may_capture():
+        print("Recording frames needs administrator rights. Windows will ask, then choose this again in the new window.")
+        if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd"):
+            sys.exit(0)
+        return None
+    if not (name := ask_profile()):
+        return None
+    scenario = input("Name for this test, for example travel: ").strip() or "travel"
+    return ["session", "--arms", f"vanilla,{name}", "--", scenario]
+
+
 def menu():
     """Shown when palkit is started without a command, for example by double-clicking."""
     while True:
+        items = [(f"Continue the unfinished test '{name}'", ["session", "--resume", "--", name])
+                 for name in session.unfinished()]
+        items += [("Check this PC", ["check"]), ("Benchmark a profile", menu_benchmark),
+                  ("Apply a profile", menu_apply), ("Undo all settings", ["remove"]),
+                  ("Copy my saves to a safe place", ["backup-saves"]), ("Pack results to send to someone", ["bundle"])]
         print("\nPalworld optimization kit")
-        print("\n".join(f"  {n}. {text}" for n, (text, _) in enumerate(MENU, 1)) + "\n  0. Quit")
+        print("\n".join(f"  {n}. {text}" for n, (text, _) in enumerate(items, 1)) + "\n  0. Quit")
         choice = input("Choose a number: ").strip()
         if choice in ("0", ""):
             return 0
-        if not choice.isdigit() or int(choice) > len(MENU):
-            continue
-        command = MENU[int(choice) - 1][1]
-        if command is None and (name := ask_profile()):
-            if choice == "3":
-                command = ["apply", name]
-            else:
-                scenario = input("Name for this test, for example travel: ").strip() or "travel"
-                command = ["session", scenario, "--arms", f"vanilla,{name}"]
-                state = recorder.RESULTS / scenario / session.STATE
-                if state.is_file() and not session.Session.load(scenario).finished:
-                    command = ["session", scenario, "--resume"]
-        if command:
-            main(command)
+        if choice.isdigit() and int(choice) <= len(items):
+            command = items[int(choice) - 1][1]
+            if callable(command):
+                command = command()
+            if command:
+                main(command)
 
 
 def write_report(folder, baseline):
@@ -220,6 +260,7 @@ def cmd_ammo_check(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="palkit", description="Palworld benchmark and settings kit")
+    parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command")
 
     def add(name, function, text):
@@ -258,12 +299,14 @@ def build_parser():
     guided.add_argument("--resume", action="store_true", help="continue an interrupted session")
     guided.add_argument("--restart", action="store_true", help="set old results aside and begin again")
     guided.add_argument("--no-launch", action="store_true", help="start the game yourself")
+    guided.add_argument("--no-check", action="store_true", help="skip the PC check")
     guided.add_argument("--no-backup", action="store_true", help="do not copy the saves first")
     guided.add_argument("--seed", type=int, default=1)
     guided.add_argument("--ini")
     add("check", cmd_check, "look for anything that would spoil a benchmark")
     packed = add("bundle", cmd_bundle, "pack results into one zip that is safe to send")
     packed.add_argument("--output")
+    add("uninstall", cmd_uninstall, "undo everything outside this folder").add_argument("--ini")
     saves = add("backup-saves", cmd_backup, "copy your saves and verify the copy")
     saves.add_argument("--to", help="folder for the copies")
     saves.add_argument("--verify", action="store_true", help="only check the newest copy")
@@ -274,10 +317,10 @@ def build_parser():
         command.add_argument("scenario")
         command.add_argument("arm")
         command.add_argument("--warmup", action="store_true", help="keep the run but leave it out of reports")
-    record.add_argument("--seconds", type=positive, default=120)
+    record.add_argument("--seconds", type=positive, default=60)
     record.add_argument("--delay", type=positive, default=5)
     steamos = add("steamos", cmd_steamos, "write the MangoHud config and show launch options")
-    steamos.add_argument("--seconds", type=positive, default=120)
+    steamos.add_argument("--seconds", type=positive, default=60)
     steamos.add_argument("--autostart", type=positive, help="start logging this many seconds after launch")
     compare = add("compare", cmd_compare, "write a report for a scenario")
     compare.add_argument("folder", help="scenario name or results folder")

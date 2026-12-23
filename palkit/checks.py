@@ -11,9 +11,19 @@ OK, WARN, FAIL = "ok", "warn", "FAIL"
 LOADER_FILES = ("dwmapi.dll", "xinput1_3.dll", "UE4SS.dll", "ue4ss/UE4SS.dll", "version.dll", "winhttp.dll")
 
 
+def may_capture():
+    """PresentMon works for administrators and the Performance Log Users group (S-1-5-32-559)."""
+    if not system.IS_WINDOWS:
+        return True
+    import ctypes
+    return bool(ctypes.windll.shell32.IsUserAnAdmin()) or "S-1-5-32-559" in system._run(["whoami", "/groups"])
+
+
 def _frame_capture():
     if not system.IS_WINDOWS:
         if not shutil.which("mangohud"):
+            if (system.Path.home() / ".var/app/com.valvesoftware.Steam").is_dir():
+                return WARN, "Steam is a Flatpak. Its MangoHud add-on cannot be checked from here"
             return FAIL, "MangoHud is not installed. SteamOS includes it; elsewhere use your package manager"
         if not recorder.MANGOHUD_CONF.is_file():
             return WARN, "run './palkit.sh steamos' once, then paste its line into Steam's launch options"
@@ -22,10 +32,7 @@ def _frame_capture():
         recorder.find_presentmon()
     except recorder.RecordError as error:
         return FAIL, str(error)
-    import ctypes
-    groups = system._run(["whoami", "/groups"])
-    # S-1-5-32-559 is Performance Log Users on every language of Windows.
-    if ctypes.windll.shell32.IsUserAnAdmin() or "S-1-5-32-559" in groups:
+    if may_capture():
         return OK, "PresentMon is ready"
     return FAIL, "PresentMon needs permission. Right-click Start-Here.cmd and choose 'Run as administrator'"
 

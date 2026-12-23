@@ -1,5 +1,6 @@
 """Guided benchmark that launches the game, survives crashes and can be resumed."""
 
+import contextlib
 import datetime
 import json
 import random
@@ -21,6 +22,16 @@ class SessionError(RuntimeError):
 
 class GameClosed(RuntimeError):
     """The game closed before every lap was recorded."""
+
+
+def unfinished():
+    """Names of sessions that can be resumed."""
+    names = []
+    for state in sorted(recorder.RESULTS.glob(f"*/{STATE}")):
+        with contextlib.suppress(SessionError):
+            if not Session.load(state.parent.name).finished:
+                names.append(state.parent.name)
+    return names
 
 
 def make_order(arms, runs, seed):
@@ -184,6 +195,9 @@ def run(session, launch_game=True, key_name="F9", save_backup=True):
     plan, ini = session.plan, Path(session.plan["ini"])
     if system.IS_WINDOWS:
         recorder.find_presentmon()
+    else:
+        # The path never changes, so the launch option pasted into Steam stays valid.
+        ui.say("Palworld's launch options in Steam must contain:\n  " + recorder.write_mangohud_config(plan["seconds"]))
     if save_backup:
         folder, new = backup.backup()
         ui.say(f"Saves {'copied to' if new else 'already backed up in'} {folder}")

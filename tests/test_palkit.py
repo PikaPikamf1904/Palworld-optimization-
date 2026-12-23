@@ -370,6 +370,20 @@ class ReportTest(Temp):
             report.compare(self.dir / "route")
 
 
+class ExactRestoreTest(Temp):
+    def test_bytes_are_identical_after_undo(self):
+        settings = profiles.resolve(profiles.load_config(), "low-end")
+        for raw in (b"[A]\nx=1\n", b"[A]\r\nx=1", b"", b"[A]\n\n\n", "\ufeff[A]\r\nx=1\r\n".encode("utf-16-le"),
+                    b"\xef\xbb\xbf[A]\r\nx=1\r\n", b"[ConsoleVariables]\nr.X=1\n\n[B]\ny=2\n"):
+            ini = self.dir / "Engine.ini"
+            ini.write_bytes(raw)
+            for _ in range(3):
+                profiles.apply(ini, settings)
+                self.assertNotEqual(ini.read_bytes(), raw)
+                profiles.remove(ini)
+            self.assertEqual(ini.read_bytes(), raw)
+
+
 class FakePC:
     """A pretend Windows PC: Steam starts the game, the player presses the key, the game is quit."""
 
@@ -420,7 +434,8 @@ class SessionTest(Temp):
                 patches.enter_context(mock.patch.object(target, name, value))
             patches.enter_context(contextlib.redirect_stdout(io.StringIO()))
             error = patches.enter_context(contextlib.redirect_stderr(io.StringIO()))
-            code = cli.main(["session", scenario, "--arms", arms, "--runs", "2", "--ini", str(ini), "--no-backup", *extra])
+            code = cli.main(["session", scenario, "--arms", arms, "--runs", "2", "--ini", str(ini), "--no-backup", "--no-check",
+                             *extra])
         pc.error = error.getvalue()
         return pc, code
 
@@ -481,6 +496,32 @@ class SessionTest(Temp):
         self.assertEqual(self.play()[1], 1)
         self.assertEqual(self.play("--restart")[1], 0)
         self.assertEqual(len(list((self.dir / "results").glob("route-old-*/report.json"))), 1)
+
+    def test_menu_offers_unfinished_sessions(self):
+        self.play(script=["bad"] * 3)
+        with mock.patch.object(recorder, "RESULTS", self.dir / "results"):
+            self.assertEqual(session.unfinished(), ["route"])
+            self.play("--restart")
+            self.assertEqual([n for n in session.unfinished() if n == "route"], [])
+
+    def test_failed_check_stops_before_anything_changes(self):
+        ini = self.write("Engine.ini", "[A]\nx=1\n")
+        error = io.StringIO()
+        with mock.patch.object(checks, "run", return_value=[("Power", checks.FAIL, "on battery")]), \
+                mock.patch.object(recorder, "RESULTS", self.dir / "results"), contextlib.redirect_stderr(error):
+            self.assertEqual(cli.main(["session", "r", "--arms", "vanilla", "--ini", str(ini)]), 1)
+        self.assertIn("on battery", error.getvalue())
+        self.assertFalse((self.dir / "results").exists())
+
+    def test_uninstall_undoes_everything(self):
+        ini = self.write("Engine.ini", "[A]\nx=1\n")
+        with mock.patch.object(system, "game_running", return_value=False), \
+                mock.patch.object(recorder, "MANGOHUD_CONF", self.dir / "m.conf"), \
+                mock.patch.object(backup, "newest", return_value=None), contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["apply", "low-end", "--ini", str(ini)])
+            self.assertIn("ConsoleVariables", ini.read_text())
+            self.assertEqual(cli.main(["uninstall", "--ini", str(ini)]), 0)
+        self.assertEqual(ini.read_text(), "[A]\nx=1\n")
 
     def test_order_is_balanced(self):
         order = session.make_order(["a", "b", "c"], 4, 1)
