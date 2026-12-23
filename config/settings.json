@@ -1,6 +1,6 @@
 {
   "tested_game_version": "v1.1.1.106792",
-  "note": "server_value is the live value read from the Linux dedicated server. The client may use other values. Every goal is a hypothesis until a client benchmark confirms it.",
+  "note": "server_value is the live default read from the v1.1.1 dedicated server. The Linux and Windows builds agree. The client may use other values. Every goal is a hypothesis until a client benchmark confirms it.",
   "profiles": {
     "vanilla-plus": {
       "description": "Smoother streaming with no intended visual loss.",
