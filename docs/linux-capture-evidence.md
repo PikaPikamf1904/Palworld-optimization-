@@ -31,6 +31,8 @@ Needs `python3`, `Xvfb`, `xdotool`, `vkcube`, `mangohud` and the lavapipe driver
 | `palkit session` completes on Linux (vkcube stands in for the game) | PASS | PASS |
 | **Total** | **13 passed, 1 failed** | **14 passed, 0 failed** |
 
+A third run on 2026-12-23, after the undo and length rules were rewritten (commit 71e06a9), also gave 14 passed, 0 failed.
+
 ### The one failure (run 1)
 
 The HOME check failed with "the log covers only 4 of 4 seconds". palkit's rule is that a log must cover at least 90% of `--seconds`, which is 3.6 s for 4 s. Six more 4 s logs were measured afterwards, three with a normal HOME and three with a fresh one: each covered 3.77 to 3.84 s of 4.0 s elapsed (94 to 96%). So the 90% rule leaves a margin of about 5%. Run 1's log covered roughly 3.5 to 3.6 s and was refused. This is a real edge of the rule, not a script error. It was loosened afterwards (see "What is left").

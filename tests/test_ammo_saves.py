@@ -125,6 +125,30 @@ class SaveTest(unittest.TestCase):
         self.assertIn("show wear: AssaultRifle", out.getvalue())
 
     @unittest.skipUnless(SHELL, "PowerShell is not installed")
+    def test_guided_tool_stops_with_a_reason(self):
+        """No saves, no world, and a different world loaded. The saves stay as they were each time."""
+        for name, wanted in (("nothing", "No Palworld saves"), ("empty", "run this on the host's PC"),
+                             ("other", "Was another world loaded?")):
+            saved, out = self.dir / name, self.dir / f"{name}-out"
+            out.mkdir()
+            if name != "nothing":
+                (saved / "SaveGames/1/W/backup/world").mkdir(parents=True)
+                (saved / "SaveGames/1/W/backup/world/Level.sav").write_bytes(b"old copy")
+            if name == "other":
+                (saved / "SaveGames/1/W/Level.sav").write_bytes(b"world")
+            before = {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in saved.rglob("*")}
+            done = subprocess.run(
+                [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "diagnostics/ammo/Test-PalAmmo.ps1"),
+                 "-SavedPath", str(saved), "-OutputFolder", str(out)],
+                input="\n" * 9, capture_output=True, text=True, check=False)
+            with self.subTest(name):
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn(wanted, done.stdout)
+                self.assertIn("Nothing in your saves was changed", done.stdout)
+                self.assertEqual({p: (p.stat().st_mtime_ns, p.stat().st_size) for p in saved.rglob("*")}, before)
+                self.assertEqual(list(out.glob("*.zip")), [])
+
+    @unittest.skipUnless(SHELL, "PowerShell is not installed")
     def test_guided_tool_end_to_end(self):
         """Plays the brother's part: the world changes while the tool waits for the game."""
         saved = self.dir / "Saved"
