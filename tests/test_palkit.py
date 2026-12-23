@@ -483,6 +483,7 @@ class ExactRestoreTest(Temp):
             cli.main(["apply", "low-end", "--ini", str(ini)])
             (self.dir / profiles.STATE_NAME).unlink()
             cli.main(["remove", "--ini", str(ini)])
+            self.assertIn("Nothing to undo", output.getvalue())
             self.assertIn("no record that palkit wrote them", output.getvalue())
             cli.main(["apply", "low-end", "--ini", str(ini)])
         self.assertEqual((self.dir / profiles.BACKUP_NAME).read_text(), "[A]\nx=1\n")

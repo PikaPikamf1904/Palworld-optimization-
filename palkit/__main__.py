@@ -49,7 +49,16 @@ def say_leftovers(ini):
               f"{', '.join(left)}.\nIf you did not add them yourself, delete those lines.")
     copy = ini.with_name(profiles.BACKUP_NAME)
     if copy.exists():
-        print(f"A copy of the file from before palkit's last change is in {copy}. Delete it if the game runs fine.")
+        print(f"{copy} is an older copy of the file, from before palkit changed it. Delete it if all is well.")
+
+
+def undo(ini, cvars=None):
+    if not profiles.status(ini):
+        print("Nothing to undo: no palkit settings are on record.")
+    else:
+        kept = profiles.remove(ini, cvars)
+        print("Undone." if not kept else f"Undone, except values you changed by hand: {', '.join(kept)}")
+    say_leftovers(ini)
 
 
 def cmd_info(args):
@@ -83,9 +92,7 @@ def cmd_remove(args):
     require_closed()
     ini = ini_path(args)
     cvars = [item["cvar"] for item in profiles.resolve(profiles.load_config(), args.name)] if args.name else None
-    kept = profiles.remove(ini, cvars)
-    print("Removed." if not kept else f"Removed, but kept values you changed by hand: {', '.join(kept)}")
-    say_leftovers(ini)
+    undo(ini, cvars)
 
 
 def cmd_status(args):
@@ -187,9 +194,7 @@ def cmd_backup(args):
 def cmd_uninstall(args):
     require_closed()
     if args.ini or system.config_dir():
-        kept = profiles.remove(ini_path(args))
-        print("Every setting is undone." if not kept else f"Undone, except values you changed by hand: {', '.join(kept)}")
-        say_leftovers(ini_path(args))
+        undo(ini_path(args))
     else:
         print("Palworld was not found, so there was no settings file to clean.")
     recorder.MANGOHUD_CONF.unlink(missing_ok=True)
