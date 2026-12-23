@@ -209,15 +209,16 @@ def run(session, launch_game=True, key_name="F9", save_backup=True):
                 number = plan["done"] + 1
                 step = plan["steps"][plan["done"]]
                 since = time.time()
+                # Laps of this launch from a crash or an interrupted session must not count.
+                _drop_launch(session, number)
                 try:
                     _run_step(session, step, number, launch_game, key)
                 except GameClosed as error:
                     reports = system.crash_reports(since)
                     crashes += 1
                     session.incident(step["arm"], f"the game closed early. {error} {' | '.join(reports)}".strip())
-                    _drop_launch(session, number)
                     ui.beep(3)
-                    ui.say("The game closed before this launch was finished. It will be repeated.")
+                    ui.say(str(error) or "The game closed before this launch was finished. It will be repeated.")
                     if crashes >= MAX_FAILURES:
                         raise SessionError(f"the game closed early {crashes} times in a row with '{step['arm']}'. "
                                            "Stopped; the report lists each case") from error

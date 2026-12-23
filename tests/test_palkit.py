@@ -502,6 +502,9 @@ class SessionTest(Temp):
         self.assertEqual(code, 0, pc.error)
         self.assertEqual([e["runs"] for e in self.report()["arms"].values()], [2, 2])
 
+        laps = [json.loads(p.read_text()) for p in (self.dir / "results").rglob("meta.json")]
+        self.assertEqual(len([lap for lap in laps if not lap.get("discarded")]), 9)
+
     def test_failure_with_game_open_keeps_undo_information(self):
         pc, code = self.play(script=["bad"] * 3)
         self.assertEqual(code, 1)
