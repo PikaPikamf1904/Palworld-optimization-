@@ -24,8 +24,11 @@ def _files(folder):
         raise error
     found = []
     for place, folders, names in os.walk(folder, onerror=stop, followlinks=True):
+        here = Path(place).resolve()
+        # Both ways up count: where the folder really is, and the links that led to it.
+        above = {here, *here.parents, *(parent.resolve() for parent in Path(place).parents)} if folders else ()
         for name in folders:
-            if Path(place, name).resolve() in (Path(place).resolve(), *Path(place).resolve().parents):
+            if Path(place, name).resolve() in above:
                 raise BackupError(f"the link {Path(place, name)} leads back to a folder it is in, so the saves cannot be copied")
         found += (Path(place, name) for name in names)
     return sorted(found)

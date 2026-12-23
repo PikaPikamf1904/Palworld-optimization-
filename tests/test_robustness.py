@@ -156,6 +156,22 @@ class RefusedWrites(Folder):
             backup.backup(self.dir / "SaveGames", self.dir / "copies")
         self.assertFalse((self.dir / "copies").exists())
 
+    @unittest.skipIf(os.name == "nt", "making a link needs extra rights on Windows")
+    def test_two_folders_that_link_to_each_other_stop_the_backup_too(self):
+        for name, other in (("one", "two"), ("two", "one")):
+            (self.dir / name).mkdir()
+            (self.dir / name / "other").symlink_to(self.dir / other)
+        with self.assertRaisesRegex(backup.BackupError, "leads back"):
+            backup._files(self.dir / "one")
+
+    @unittest.skipIf(os.name == "nt", "making a link needs extra rights on Windows")
+    def test_a_world_kept_on_another_drive_is_still_copied(self):
+        (self.dir / "saves").mkdir()
+        (self.dir / "drive" / "world").mkdir(parents=True)
+        (self.dir / "drive" / "world" / "Level.sav").write_bytes(b"x")
+        (self.dir / "saves" / "world").symlink_to(self.dir / "drive" / "world")
+        self.assertEqual([p.name for p in backup._files(self.dir / "saves")], ["Level.sav"])
+
     @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
                      "needs POSIX permissions and a non-root user")
     def test_unwritable_folder_leaves_engine_ini_alone(self):

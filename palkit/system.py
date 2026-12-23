@@ -147,10 +147,11 @@ def _windows_processes():
         if result != too_small:
             break
     found, at, step = [], 0, result == 0
+    layout = "<qqH6xQ8xQ" if ctypes.sizeof(ctypes.c_void_p) == 8 else "<qqH2xI4xI"
     while step:
-        # SYSTEM_PROCESS_INFORMATION, 64-bit: user and kernel time at 40, the name at 56, the id at 80.
+        # SYSTEM_PROCESS_INFORMATION: user and kernel time at 40, the name at 56, then the id. Pointers differ in size.
         step, = struct.unpack_from("<I", data, at)
-        user, kernel, length, name, pid = struct.unpack_from("<qqH6xQ8xQ", data, at + 40)
+        user, kernel, length, name, pid = struct.unpack_from(layout, data, at + 40)
         found.append((pid, ctypes.wstring_at(name, length // 2) if name else "", (user + kernel) / 1e7))
         at += step
     if os.getpid() not in [pid for pid, _, _ in found]:  # A wrong "not running" could change settings in an open game.

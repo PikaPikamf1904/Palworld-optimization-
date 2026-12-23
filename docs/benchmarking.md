@@ -6,6 +6,8 @@ Set up first: [INSTALL.md](../INSTALL.md).
 
 Double-click `Start-Here.cmd` and choose **Quick look**, or type `.\palkit session look --quick`. It starts the game once, records 60 seconds and changes no settings. The report says what seems to hold the PC back: the graphics chip, the processor, memory, heat or a frame limit. That tells you what to test first.
 
+Right after a game or driver update, play for a few minutes first. The game prepares its graphics programs then, which would spoil the recording.
+
 It is one recording judged by rules of thumb. It cannot show whether a change helps.
 
 ## Run a benchmark

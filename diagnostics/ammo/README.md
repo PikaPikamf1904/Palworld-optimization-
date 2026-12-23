@@ -11,7 +11,7 @@ For a PC where unmodded Palworld does not use up ammo.
 - Marksman Revolver and Core Eject Shotgun (the ULTRAKILL guns)
 - the Terraria gun, and the mining laser
 
-If only one of these shows the problem, it is probably not a bug. The Overheat Rifle and Beam Launcher have their own ammo item, so look at the *carried* number instead. If an ordinary gun shows it too, go on.
+If only one of these shows the problem, it is probably not a bug. The Overheat Rifle and Beam Launcher seem to have their own ammo item, so also look at the *carried* number. If an ordinary gun shows it too, go on.
 
 ## The 5-minute test
 
@@ -49,6 +49,7 @@ If the report lists a **damaged record** for the affected gun, craft a new gun o
 | No ammo option exists in the server's default settings, so a world setting is unlikely | Settings file |
 | Base defenses use no ammo since v1.0. That is intended. | Patch notes |
 | Six weapons are marked with an endless magazine: `OverHeatRifle`, `BeamLauncher`, `OctaviaRevolver`, `OctaviaShotgun`, `YakushimaGun001`, `LaserMiningTool`. The other player guns are not. | Read from the running Windows v1.1.1 server (Runtime, server build). That "Octavia" means the ULTRAKILL guns and "Yakushima" the Terraria ones is my reading of the names. |
+| The Overheat Rifle has an ammo item. The Beam Launcher seems to have one too. Whether firing them uses it up was not checked. | Patch notes for the first, a player guide for the second |
 | Each gun has its own save record holding its loaded rounds | Read from a save written by v1.1.1 |
 | The server loads a damaged gun record, keeps it, and writes no warning | Tested once by hand for this project: 8 of 9 deliberately damaged records survived a load and save. Synthetic damage, nobody online. |
 

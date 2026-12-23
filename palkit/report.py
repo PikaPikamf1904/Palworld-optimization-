@@ -168,11 +168,13 @@ def limits(group):
     caps = [run["cap"] for run in group if run["cap"]]
     # Time the GPU works per frame says more than its load, which some drivers report oddly.
     gpu = _mean(group, "gpu_busy_pct") or _mean(group, "gpu_pct")
-    if caps:
-        found.append(f"A frame limit of {caps[0]} FPS. Turn it off to see what the PC can do.")
-    elif gpu and gpu >= 90:
+    if gpu and gpu >= 90:  # Checked first: a chip at its limit can give frames as even as a frame limit does.
         found.append(f"The graphics chip: it is busy {gpu:.0f}% of the time. Test a lower resolution, upscaling, "
                      "or the low-end profile first.")
+        if caps:
+            found.append(f"Frames came at an even {caps[0]} FPS. If V-Sync or a frame limit is on, turn it off and look again.")
+    elif caps:
+        found.append(f"A frame limit of {caps[0]} FPS. Turn it off to see what the PC can do.")
     elif gpu and gpu < 75:
         found.append(f"Probably the processor: the graphics chip is busy only {gpu:.0f}% of the time. Lower graphics "
                      "will help little. Test vanilla-plus, or a place with fewer Pals.")

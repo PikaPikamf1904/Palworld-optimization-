@@ -417,6 +417,7 @@ class ReportTest(Temp):
                 ({"gpu_busy_pct": 97.0, "gpu_pct": 50.0}, None, ["graphics chip: it is busy 97%"]),
                 ({"gpu_pct": 60.0}, None, ["Probably the processor"]), ({"gpu_pct": 82.0}, None, ["No single part"]),
                 ({"gpu_pct": 60.0}, 60, ["frame limit of 60"]), ({}, None, []),
+                ({"gpu_busy_pct": 99.0}, 30, ["graphics chip: it is busy 99%", "even 30 FPS"]),
                 ({"ram_available_gb_min": 0.8, "heat_limit_pct": 70.0}, None, ["only 0.8 GB", "Heat"]),
                 ({"gpu_pct": 95.0, "cpu_speed_fade": 0.8, "ram_available_gb_min": 4.0}, None, ["95%", "Heat"])):
             with self.subTest(resources=resources, cap=cap):
