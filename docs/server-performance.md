@@ -124,7 +124,7 @@ not a recommendation.
 
 ## 5a. The garbage-collection pause, measured directly
 
-`tools/server/gcprobe.py` puts kernel breakpoints on the engine's collect function, so each pause is
+`tools/server/gcprobe.py` (source repository only) puts kernel breakpoints on the engine's collect function, so each pause is
 timed at its own start and end. Heavy synthetic world, 2 cores, **Runtime**. Main metric, chosen
 before the runs: **length of that call in ms**.
 

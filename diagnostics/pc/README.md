@@ -60,7 +60,7 @@ The check does not read user names, computer names, account ids, serial numbers 
 
 - `Check-PalPC.ps1`: the check. Facts come from `Get-PalPcFact`. Advice comes from `Get-PalPcAdvice`, which reads facts and returns findings only.
 - `Check-PalPC.cmd`: the double-click starter.
-- `tests/test_pc_check.py`: runs the script on recorded facts.
+- `tests/test_pc_check.py` (source repository only): runs the script on recorded facts.
 
 To test the advice without Windows, pass a JSON file of facts:
 
