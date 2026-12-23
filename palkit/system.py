@@ -19,7 +19,8 @@ GAME_PROCESS = "Palworld-Win64-Shipping.exe"
 
 def _run(command, timeout=30):
     try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+        # Windows tools answer in the console's code page, which can hold bytes Python cannot read.
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return done.stdout if done.returncode == 0 else ""

@@ -98,7 +98,12 @@ def check_validity(arms):
         warnings.append("Runs got slower as the session went on. Suspect heat or a filling memory; let the PC rest.")
     typical = statistics.median(run["metrics"]["seconds"] for run in runs)
     baseline_ini = {r["meta"]["system"].get("engine_ini_sha") for r in arms.get("vanilla", [])} - {None}
+    menus = {arm: {json.dumps(r["meta"]["system"].get("game_settings"), sort_keys=True) for r in group}
+             for arm, group in arms.items()}
     for arm, group in arms.items():
+        if arm.startswith("manual-") and menus[arm] == menus.get("vanilla"):
+            warnings.append(f"The game's settings file is the same for '{arm}' and vanilla. That is fine for a launch "
+                            "option such as DirectX 12. For a menu setting it means the switch was not made.")
         if not profiles.by_hand(arm) and baseline_ini & {
                 r["meta"]["system"].get("engine_ini_sha") for r in group}:
             warnings.append(f"'{arm}' has the same Engine.ini as vanilla, so its settings were probably not applied.")

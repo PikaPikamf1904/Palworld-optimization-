@@ -71,9 +71,12 @@ def _read(ini):
 
 
 def _replace(path, data):
-    """Replace a file atomically so a crash cannot leave it half written."""
+    """Replace a file atomically so a crash or power cut cannot leave it half written."""
     temp = path.with_name(path.name + ".palkit-tmp")
-    temp.write_bytes(data)
+    with open(temp, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(temp, path)
 
 

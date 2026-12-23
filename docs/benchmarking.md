@@ -37,7 +37,7 @@ An arm can be `vanilla`, `framework`, a profile, or a single setting from `.\pal
 | D. What does the whole profile do? | `vanilla,low-end` |
 | E. What does something I switch by hand do? | `vanilla,manual-fsr`, `vanilla,manual-dx12` or any other name after `manual-` |
 
-For E the kit tells you before each launch which way to set it. Useful examples: FSR or resolution in the graphics menu, and Steam's launch choice "Palworld (DirectX 12)".
+For E the kit tells you before each launch which way to set it. Useful examples: FSR or resolution in the graphics menu, or DirectX 12 (put `-dx12` in Steam > Palworld > Properties > Launch options).
 
 Useful options: `--runs 4` (the minimum for a verdict), `--key F10`, `--no-launch` (start the game yourself).
 

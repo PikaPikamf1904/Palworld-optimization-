@@ -171,11 +171,12 @@ def cmd_backup(args):
 
 def cmd_uninstall(args):
     require_closed()
-    ini = system.config_dir()
-    if args.ini or ini:
-        profiles.remove(ini_path(args))
+    if args.ini or system.config_dir():
+        kept = profiles.remove(ini_path(args))
+        print("Every setting is undone." if not kept else f"Undone, except values you changed by hand: {', '.join(kept)}")
+    else:
+        print("Palworld was not found, so there was no settings file to clean.")
     recorder.MANGOHUD_CONF.unlink(missing_ok=True)
-    print("Every setting is undone.")
     if not system.IS_WINDOWS:
         print("In Steam, clear Palworld's launch options.")
     if backup.newest():

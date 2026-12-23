@@ -12,6 +12,9 @@ Python and PresentMon are included. Nothing else is needed.
 
 Recording frames needs administrator rights, and Windows asks for them when you choose **Benchmark a profile**. To avoid being asked, add your account to the "Performance Log Users" group and sign in again.
 
+- If Windows asks for **another person's password**, use that group instead. Otherwise the kit runs as the other person and cannot find your game settings.
+- On a Windows that is not in English, frame times work but CPU, GPU and memory data may be missing. The kit says so.
+
 ## SteamOS and Linux
 
 Needs Python 3.9 or newer and MangoHud. SteamOS should have both; `check` tells you.

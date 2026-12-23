@@ -27,7 +27,7 @@ def unfinished():
     """Names of sessions that can be resumed."""
     names = []
     for state in sorted(recorder.RESULTS.glob(f"*/{STATE}")):
-        with contextlib.suppress(SessionError):
+        with contextlib.suppress(SessionError, recorder.RecordError):
             if not Session.load(state.parent.name).finished:
                 names.append(state.parent.name)
     return names
@@ -81,6 +81,8 @@ class Session:
             plan["steps"][:plan["done"]], plan["ini"], plan["laps"], plan["seconds"], plan["incidents"]
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise SessionError(f"there is no session to resume in {folder}") from error
+        if plan.get("scenario") != scenario:
+            raise SessionError(f"'{scenario}' was set aside or renamed, so it cannot be resumed")
         return cls(folder, plan)
 
     @staticmethod
@@ -242,7 +244,10 @@ def run(session, launch_game=True, key_name="F9", save_backup=True):
 def _drop_launch(session, number):
     """Leave laps of an unfinished launch out of the report; the files stay."""
     for meta in session.folder.glob("*/*/meta.json"):
-        data = json.loads(meta.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # Damaged by a power cut. The report leaves it out and says so.
         if str(data.get("launch", "")).startswith(f"{number:03d}-") and not data.get("discarded"):
             data["discarded"] = True
             meta.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

@@ -119,7 +119,7 @@ def record_windows(scenario, arm, seconds, delay, warmup, info=None, launch=None
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if paths else None
     try:
         done = subprocess.run(presentmon_command(exe, folder / "frames.csv", seconds),
-                              capture_output=True, text=True, timeout=seconds + 60, check=False)
+                              capture_output=True, text=True, errors="replace", timeout=seconds + 60, check=False)
     finally:
         if counters:
             try:

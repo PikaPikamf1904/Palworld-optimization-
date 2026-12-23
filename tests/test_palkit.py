@@ -365,11 +365,14 @@ class ReportTest(Temp):
         self.assertIn("got slower", " ".join(report.compare(self.dir / "route")["warnings"]))
 
     def test_menu_changes_are_allowed_only_between_hand_switched_arms(self):
-        for arm, mode in (("vanilla", "Off"), ("manual-fsr", "Quality")):
+        for arm, mode in (("vanilla", "Off"), ("manual-fsr", "Quality"), ("manual-dx12", "Off")):
             for i in range(2):
                 self.run_files(arm, i, 30)
                 self.change_meta(arm, i, system={"game_settings": {"FSRMode": mode}})
-        self.assertNotIn("In-game", " ".join(report.compare(self.dir / "route")["warnings"]))
+        warnings = " ".join(report.compare(self.dir / "route")["warnings"])
+        self.assertNotIn("In-game", warnings)
+        self.assertIn("same for 'manual-dx12'", warnings)
+        self.assertNotIn("same for 'manual-fsr'", warnings)
         self.change_meta("vanilla", 1, system={"game_settings": {"FSRMode": "Balanced"}})
         self.assertIn("In-game", " ".join(report.compare(self.dir / "route")["warnings"]))
 
@@ -516,11 +519,17 @@ class SessionTest(Temp):
         self.assertEqual(code, 130)
         # The game was open, so the settings and the undo information must both still be there.
         profiles.remove(pc.ini)
+        # A power cut can leave a half-written file. It must not block the session.
+        damaged = self.dir / "results" / "route" / "vanilla" / "cut-off"
+        damaged.mkdir()
+        (damaged / "meta.json").write_text('{"arm": "van')
         self.assertEqual(self.play()[1], 1)
         pc, code = self.play("--resume")
         self.assertEqual(code, 0, pc.error)
         self.assertEqual([e["runs"] for e in self.report()["arms"].values()], [2, 2])
 
+        self.assertIn("cut-off skipped", " ".join(self.report()["warnings"]))
+        (damaged / "meta.json").unlink()
         laps = [json.loads(p.read_text()) for p in (self.dir / "results").rglob("meta.json")]
         self.assertEqual(len([lap for lap in laps if not lap.get("discarded")]), 9)
 
@@ -546,7 +555,10 @@ class SessionTest(Temp):
         with mock.patch.object(recorder, "RESULTS", self.dir / "results"):
             self.assertEqual(session.unfinished(), ["route"])
             self.play("--restart")
-            self.assertEqual([n for n in session.unfinished() if n == "route"], [])
+            self.assertEqual(session.unfinished(), [])
+            old = next((self.dir / "results").glob("route-old-*")).name
+            with self.assertRaisesRegex(session.SessionError, "set aside"):
+                session.Session.load(old)
 
     def test_failed_check_stops_before_anything_changes(self):
         ini = self.write("Engine.ini", "[A]\nx=1\n")
@@ -748,6 +760,12 @@ class RecorderTest(Temp):
 
 
 class SystemTest(Temp):
+    def test_output_in_another_code_page_does_not_crash(self):
+        # "É" in code page 850, as powercfg prints it on a French PC.
+        with mock.patch.dict("os.environ", {"PYTHONUTF8": "1"}):
+            text = system._run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\x90quilibr\\x82')"])
+        self.assertIn("quilibr", text)
+
     def test_windows_process_name_is_not_truncated(self):
         listing = '"Palworld-Win64-Shipping.exe","4321","Console","1","9,000,000 K"\n'
         with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system, "_run", return_value=listing) as run:
