@@ -68,7 +68,7 @@
       "cvar": "gc.TimeBetweenPurgingPendingKillObjects",
       "value": 60.0,
       "server_value": 30.0,
-      "goal": "Run memory cleanup half as often, for fewer periodic hitches.",
+      "goal": "Run memory cleanup half as often, for fewer periodic hitches. On a dedicated server with a made-up load of 122 Pals, each cleanup stopped the game for about 0.1 s. The length at this setting was not measured.",
       "visual_cost": "None.",
       "risk": "Uses more RAM between cleanups. Do not use on 16 GB shared-memory laptops before testing.",
       "evidence": "hypothesis"

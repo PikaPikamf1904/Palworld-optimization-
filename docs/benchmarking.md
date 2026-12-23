@@ -103,7 +103,12 @@ With `RESTAPIEnabled=True` and an admin password set:
 .\palkit server --seconds 300 --output server.csv
 ```
 
-Start the server with `-enable-gamedata-api` to log how many Pals are active. Only counts are saved, never player names or addresses. Results from an empty server mean nothing.
+Start the server with `-enable-gamedata-api` to log how many Pals are active. Only counts are saved, never player names or addresses.
+
+- **It cannot show stutter.** The server reports a smoothed frame time: it said 17 ms while single updates took over 100 ms.
+- **Measure with players online.** With nobody near a base, the server does not spawn the Pals that work there, so an idle server looks far lighter than a busy one.
+
+What was measured so far is in [`server-performance.md`](server-performance.md). In short: keep the shipped settings.
 
 ## Send results to someone
 
