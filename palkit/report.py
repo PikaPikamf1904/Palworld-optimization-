@@ -160,6 +160,31 @@ def _mean(group, key):
     return statistics.fmean(values) if values else None
 
 
+def limits(group):
+    """Plain sentences on what holds these runs back. Rules of thumb that say what to test first, not proof."""
+    found = []
+    caps = [run["cap"] for run in group if run["cap"]]
+    # Time the GPU works per frame says more than its load, which some drivers report oddly.
+    gpu = _mean(group, "gpu_busy_pct") or _mean(group, "gpu_pct")
+    if caps:
+        found.append(f"A frame limit of {caps[0]} FPS. Turn it off to see what the PC can do.")
+    elif gpu and gpu >= 90:
+        found.append(f"The graphics chip: it is busy {gpu:.0f}% of the time. Test a lower resolution, upscaling, "
+                     "or the low-end profile first.")
+    elif gpu and gpu < 75:
+        found.append(f"Probably the processor: the graphics chip is busy only {gpu:.0f}% of the time. Lower graphics "
+                     "will help little. Test vanilla-plus, or a place with fewer Pals.")
+    elif gpu:
+        found.append(f"No single part: the graphics chip is busy {gpu:.0f}% of the time.")
+    free = [run["resources"]["ram_available_gb_min"] for run in group if "ram_available_gb_min" in run["resources"]]
+    if free and min(free) < 1.5:
+        found.append(f"Memory: only {min(free):.1f} GB was free at the lowest point. Close other programs first.")
+    if any(run["resources"].get("heat_limit_pct", 100) < 100 or run["resources"].get("cpu_speed_fade", 1) < 0.9
+           or run["resources"].get("gpu_speed_fade", 1) < 0.9 for run in group):
+        found.append("Heat: the PC slowed down while recording. Check the power mode and the air vents.")
+    return found
+
+
 def compare(folder, baseline="vanilla"):
     arms, problems = load_scenario(folder)
     if baseline not in arms:
@@ -189,6 +214,7 @@ def compare(folder, baseline="vanilla"):
             result["incidents"] = plan["incidents"]
             if plan["done"] < len(plan["steps"]):
                 result["warnings"].insert(0, "The session is unfinished; continue it with --resume.")
+    result["limits"] = limits(arms[baseline])
     result["system"] = arms[baseline][0]["meta"]["system"]
     return result
 
@@ -214,6 +240,8 @@ def to_markdown(result):
         visible = base["visible"][metric]
         lines.append(f"| {label} ({unit}) | {statistics.fmean(values):.1f} | {min(values):.1f} | {max(values):.1f} "
                      f"| {'needs 4 runs' if visible is None else f'about {visible:.0%}'} |")
+    if result["limits"]:
+        lines += ["", "## What seems to hold this PC back", ""] + [f"- {text}" for text in result["limits"]]
     for arm, entry in result["arms"].items():
         if arm == result["baseline"]:
             continue
@@ -234,6 +262,8 @@ def to_markdown(result):
     if result.get("incidents"):
         lines += ["", "## Crashes and repeated laps", ""]
         lines += [f"- {i['time']} {i['arm']}: {i['text']}" for i in result["incidents"]]
+    if len(result["arms"]) == 1:
+        return "\n".join([*lines, "", "This shows what to test first. It cannot show whether a change helps.", ""])
     lines += ["", ("Verdicts use an exact permutation test on per-launch averages (p < 0.05) and ignore changes under 2%. "
               "Eight metrics are tested, so treat one isolated verdict with caution."), ""]
     return "\n".join(lines)

@@ -52,7 +52,7 @@ class Session:
         self.folder, self.plan = folder, plan
 
     @classmethod
-    def create(cls, scenario, arms, runs, seconds, laps, seed, ini):
+    def create(cls, scenario, arms, runs, seconds, laps, seed, ini, warmup=True):
         config = profiles.load_config()
         if "vanilla" not in arms or len(set(arms)) != len(arms):
             raise SessionError("--arms must include vanilla and have no repeats")
@@ -66,7 +66,7 @@ class Session:
                                "or --restart to set it aside and begin again")
         if folder.is_dir() and any(folder.iterdir()):
             raise SessionError(f"'{scenario}' already has results. Use another name, or --restart to set them aside")
-        steps = [{"arm": "vanilla", "warmup": True}]
+        steps = [{"arm": "vanilla", "warmup": True}] if warmup else []
         steps += [{"arm": arm, "warmup": False} for arm in make_order(arms, runs, seed)]
         plan = {"scenario": scenario, "arms": arms, "seconds": seconds, "laps": laps, "ini": str(ini),
                 "steps": steps, "done": 0, "incidents": []}

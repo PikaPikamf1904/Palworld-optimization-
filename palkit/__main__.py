@@ -166,10 +166,14 @@ def cmd_session(args):
         ini = ini_path(args)
         if profiles.status(ini):
             raise profiles.ProfileError("palkit settings are already applied; run 'palkit remove' first")
+        if args.quick:
+            if args.arms:
+                raise session.SessionError("--quick records only the game as it is. Leave out --arms")
+            args.arms, args.runs, args.laps = "vanilla", 1, 1
         if not args.arms:
             raise session.SessionError("--arms is needed, for example --arms vanilla,low-end")
         current = session.Session.create(args.scenario, args.arms.split(","), args.runs, args.seconds, args.laps,
-                                         args.seed, ini)
+                                         args.seed, ini, warmup=not args.quick)
     session.run(current, not args.no_launch, args.key, not args.no_backup)
     write_report(current.folder, "vanilla")
 
@@ -225,13 +229,21 @@ def menu_apply():
     return ["apply", name] if (name := ask_profile()) else None
 
 
-def menu_benchmark():
+def admin_ready():
     if not checks.may_capture():
         print("Recording frames needs administrator rights. Windows will ask, then choose this again in the new window.")
         if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd"):
             sys.exit(0)
-        return None
-    if not (name := ask_profile()):
+        return False
+    return True
+
+
+def menu_quick():
+    return ["session", "--quick", time.strftime("quick-%Y%m%d-%H%M%S")] if admin_ready() else None
+
+
+def menu_benchmark():
+    if not admin_ready() or not (name := ask_profile()):
         return None
     scenario = input("Name for this test, for example travel: ").strip() or "travel"
     return ["session", "--arms", f"vanilla,{name}", "--", scenario]
@@ -242,7 +254,8 @@ def menu():
     while True:
         items = [(f"Continue the unfinished test '{name}'", ["session", "--resume", "--", name])
                  for name in session.unfinished()]
-        items += [("Check this PC", ["check"]), ("Benchmark a profile", menu_benchmark),
+        items += [("Check this PC", ["check"]), ("Quick look: what holds this PC back? (about 5 minutes)", menu_quick),
+                  ("Benchmark a profile (about an hour)", menu_benchmark),
                   ("Apply a profile", menu_apply), ("Undo all settings", ["remove"]),
                   ("Copy my saves to a safe place", ["backup-saves"]), ("Pack results to send to someone", ["bundle"])]
         print("\nPalworld optimization kit")
@@ -326,6 +339,7 @@ def build_parser():
     guided = add("session", cmd_session, "guided benchmark of several arms")
     guided.add_argument("scenario", help="any name, for example travel")
     guided.add_argument("--arms", help="comma-separated, e.g. vanilla,low-end")
+    guided.add_argument("--quick", action="store_true", help="one launch, one recording: shows what to test first")
     guided.add_argument("--runs", type=positive, default=5, help="game launches per arm (default 5)")
     guided.add_argument("--laps", type=positive, default=2, help="recordings per launch (default 2)")
     guided.add_argument("--seconds", type=positive, default=60, help="length of one recording (default 60)")

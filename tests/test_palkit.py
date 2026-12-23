@@ -402,6 +402,19 @@ class ReportTest(Temp):
         self.change_meta("vanilla", 1, system={"game_settings": {"FSRMode": "Balanced"}})
         self.assertIn("In-game", " ".join(report.compare(self.dir / "route")["warnings"]))
 
+    def test_what_holds_the_pc_back(self):
+        for resources, cap, expected in (
+                ({"gpu_busy_pct": 97.0, "gpu_pct": 50.0}, None, ["graphics chip: it is busy 97%"]),
+                ({"gpu_pct": 60.0}, None, ["Probably the processor"]), ({"gpu_pct": 82.0}, None, ["No single part"]),
+                ({"gpu_pct": 60.0}, 60, ["frame limit of 60"]), ({}, None, []),
+                ({"ram_available_gb_min": 0.8, "heat_limit_pct": 70.0}, None, ["only 0.8 GB", "Heat"]),
+                ({"gpu_pct": 95.0, "cpu_speed_fade": 0.8, "ram_available_gb_min": 4.0}, None, ["95%", "Heat"])):
+            with self.subTest(resources=resources, cap=cap):
+                found = report.limits([{"resources": resources, "cap": cap}])
+                self.assertEqual(len(found), len(expected), found)
+                for text, part in zip(found, expected):
+                    self.assertIn(part, text)
+
     def test_no_baseline(self):
         self.run_files("low-end", 1, 30)
         with self.assertRaises(ValueError):
@@ -642,8 +655,8 @@ class SessionTest(Temp):
                 patches.enter_context(mock.patch.object(target, name, value))
             patches.enter_context(contextlib.redirect_stdout(io.StringIO()))
             error = patches.enter_context(contextlib.redirect_stderr(io.StringIO()))
-            code = cli.main(["session", scenario, "--arms", arms, "--runs", "2", "--ini", str(ini), "--no-backup", "--no-check",
-                             *extra])
+            chosen = ["--arms", arms, "--runs", "2"] if arms else []
+            code = cli.main(["session", scenario, *chosen, "--ini", str(ini), "--no-backup", "--no-check", *extra])
         pc.error = error.getvalue()
         return pc, code
 
@@ -658,6 +671,17 @@ class SessionTest(Temp):
             self.assertEqual(applied > 0, arm == "low-end")
         self.assertEqual(pc.ini.read_text().strip(), "[A]\nx=1")
         self.assertEqual({a: e["runs"] for a, e in self.report()["arms"].items()}, {"vanilla": 2, "low-end": 2})
+
+    def test_quick_look_is_one_launch_without_changes(self):
+        pc, code = self.play("--quick", arms=None)
+        self.assertEqual((code, pc.launches, [run[0] for run in pc.recorded]), (0, 1, ["vanilla"]), pc.error)
+        self.assertEqual(pc.recorded[0][3], 0)
+        text = (self.dir / "results" / "route" / "report.md").read_text()
+        self.assertIn("cannot show whether a change helps", text)
+        self.assertNotIn("Verdict", text)
+        pc, code = self.play("--quick", scenario="other")
+        self.assertIn("Leave out --arms", pc.error)
+        self.assertEqual((code, pc.launches), (1, 0))
 
     def test_linux_session_from_start_to_report(self):
         """Only the game, Steam and MangoHud are pretend. Everything else is what runs on SteamOS."""
