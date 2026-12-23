@@ -26,6 +26,10 @@ SCRIPTS = {"windows": ("Start-Here.cmd", "palkit.cmd"), "linux": ("palkit.sh",)}
 # Hash published in https://www.python.org/ftp/python/index-windows.json
 PYTHON = ("https://www.python.org/ftp/python/3.13.17/python-3.13.17-embeddable-amd64.zip",
           "0ba1ee4bfcbdc3a559d27e2e9ce76d04a7839947a23f46375872c755c0d463b8")
+# Parts of it that palkit never loads: databases, encryption, XML, background tasks and a second starter.
+UNUSED = ("_asyncio.pyd", "_bz2.pyd", "_elementtree.pyd", "_hashlib.pyd", "_lzma.pyd", "_multiprocessing.pyd",
+          "_overlapped.pyd", "_sqlite3.pyd", "_ssl.pyd", "_uuid.pyd", "_zoneinfo.pyd", "libcrypto-3.dll", "libssl-3.dll",
+          "pyexpat.pyd", "python.cat", "pythonw.exe", "sqlite3.dll")
 # Hashes of the files downloaded on 2026-12-23. Intel publishes none.
 PRESENTMON = ("https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe",
               "809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a")
@@ -61,6 +65,8 @@ def windows_extras(cache):
     with zipfile.ZipFile(io.BytesIO(fetch(*PYTHON, cache))) as archive:
         for name in archive.namelist():
             files[f"runtime/{name}"] = archive.read(name)
+    for name in UNUSED:
+        del files[f"runtime/{name}"]
     search_path = next(name for name in files if name.endswith("._pth"))
     # This Python ignores PYTHONPATH, so its own list of folders must include ours.
     files[search_path] = files[search_path].replace(b"\r\n.\r\n", b"\r\n.\r\n..\r\n", 1)

@@ -4,7 +4,7 @@
 
 | Software | Version | Licence | Where | Changes |
 |---|---|---|---|---|
-| [Python](https://www.python.org) embeddable package | 3.13.17 | PSF License 2 | `runtime`, licence in `runtime/LICENSE.txt` | One line added to `python313._pth` so it finds palkit |
+| [Python](https://www.python.org) embeddable package | 3.13.17 | PSF License 2 | `runtime`, licence in `runtime/LICENSE.txt` | One line added to `python313._pth` so it finds palkit. Left out, because palkit does not use them: the files listed as `UNUSED` in `packaging/build.py` (such as OpenSSL and SQLite) |
 | [PresentMon](https://github.com/GameTechDev/PresentMon) console | 2.6.1 | MIT, Intel | `tools`, with `PresentMon-LICENSE.txt` and `PresentMon-THIRD_PARTY.txt` | None |
 
 The Linux package includes no third-party software.
