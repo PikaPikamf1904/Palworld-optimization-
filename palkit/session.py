@@ -1,0 +1,230 @@
+"""Guided benchmark that launches the game, survives crashes and can be resumed."""
+
+import datetime
+import json
+import random
+import subprocess
+import time
+from pathlib import Path
+
+from . import backup, captures, profiles, recorder, system, ui
+
+STATE = "session.json"
+PLAIN = ("vanilla", "framework")
+LAUNCH_WAIT = 300
+MAX_FAILURES = 3
+
+
+class SessionError(RuntimeError):
+    """The session cannot start or continue."""
+
+
+class GameClosed(RuntimeError):
+    """The game closed before every lap was recorded."""
+
+
+def make_order(arms, runs, seed):
+    """Every arm once per round, in shuffled order, so drift hits all arms equally."""
+    generator = random.Random(seed)
+    order = []
+    for _ in range(runs):
+        block = list(arms)
+        generator.shuffle(block)
+        order += block
+    return order
+
+
+class Session:
+    def __init__(self, folder, plan):
+        self.folder, self.plan = folder, plan
+
+    @classmethod
+    def create(cls, scenario, arms, runs, seconds, laps, seed, ini):
+        config = profiles.load_config()
+        if "vanilla" not in arms or len(set(arms)) != len(arms):
+            raise SessionError("--arms must include vanilla and have no repeats")
+        for arm in arms:
+            if arm not in PLAIN:
+                profiles.resolve(config, arm)
+        folder = recorder.RESULTS / scenario
+        recorder.check_names(scenario, *arms)
+        if (folder / STATE).is_file() and not cls.load(scenario).finished:
+            raise SessionError(f"'{scenario}' has an unfinished session. Add --resume to continue it, "
+                               "or --restart to set it aside and begin again")
+        if folder.is_dir() and any(folder.iterdir()):
+            raise SessionError(f"'{scenario}' already has results. Use another name, or --restart to set them aside")
+        steps = [{"arm": "vanilla", "warmup": True}]
+        steps += [{"arm": arm, "warmup": False} for arm in make_order(arms, runs, seed)]
+        plan = {"scenario": scenario, "arms": arms, "seconds": seconds, "laps": laps, "ini": str(ini),
+                "steps": steps, "done": 0, "incidents": []}
+        session = cls(folder, plan)
+        folder.mkdir(parents=True, exist_ok=True)
+        session.save()
+        return session
+
+    @classmethod
+    def load(cls, scenario):
+        folder = recorder.RESULTS / scenario
+        try:
+            plan = json.loads((folder / STATE).read_text(encoding="utf-8"))
+            plan["steps"][:plan["done"]], plan["ini"], plan["laps"], plan["seconds"], plan["incidents"]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise SessionError(f"there is no session to resume in {folder}") from error
+        return cls(folder, plan)
+
+    @staticmethod
+    def set_aside(scenario):
+        """Keep old results under another name instead of deleting them."""
+        folder = recorder.RESULTS / scenario
+        if folder.is_dir():
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            folder.rename(folder.with_name(f"{scenario}-old-{stamp}"))
+
+    @property
+    def finished(self):
+        return self.plan["done"] >= len(self.plan["steps"])
+
+    @property
+    def minutes(self):
+        left = len(self.plan["steps"]) - self.plan["done"]
+        return round(left * (150 + self.plan["laps"] * (self.plan["seconds"] + 15)) / 60)
+
+    def save(self):
+        profiles._replace(self.folder / STATE, (json.dumps(self.plan, indent=1) + "\n").encode())
+
+    def incident(self, arm, text):
+        self.plan["incidents"].append(
+            {"arm": arm, "time": datetime.datetime.now().isoformat(timespec="seconds"), "text": text})
+        self.save()
+
+
+def wait_for_game(wanted, timeout=None, poll=1.0):
+    """Wait until the game is running (True) or closed (False)."""
+    deadline = time.monotonic() + timeout if timeout else None
+    while system.game_running() != wanted:
+        if deadline and time.monotonic() > deadline:
+            return False
+        time.sleep(poll)
+    return True
+
+
+def _record_lap(session, step, launch, key, prepared):
+    """One lap. Raises RecordError if it must be repeated, GameClosed if the game is gone."""
+    plan = session.plan
+    if system.IS_WINDOWS:
+        if not key.wait(system.game_running):
+            raise GameClosed
+        ui.beep()
+        recorder.record_windows(plan["scenario"], step["arm"], plan["seconds"], 0, step["warmup"],
+                                info=prepared, launch=launch)
+        return
+    # MangoHud records on its own key. Its log is complete once it stops growing.
+    since = time.time()
+    while (log := recorder.finished_mangohud_log(since)) is None:
+        if not system.game_running():
+            raise GameClosed
+        time.sleep(1)
+    seconds = sum(captures.read_frames(log)["frames"]) / 1000
+    if seconds < 0.9 * plan["seconds"]:
+        raise recorder.RecordError(f"the log covers only {seconds:.0f} of {plan['seconds']} seconds")
+    recorder.import_log(log, plan["scenario"], step["arm"], step["warmup"], info=prepared, launch=launch)
+
+
+def _run_step(session, step, number, launch_game, key):
+    plan, ini = session.plan, Path(session.plan["ini"])
+    arm, laps = step["arm"], 1 if step["warmup"] else plan["laps"]
+    if system.game_running():
+        ui.say("Quit Palworld now (title screen, then exit). This continues by itself.")
+        wait_for_game(False)
+    profiles.remove(ini)
+    if arm not in PLAIN:
+        profiles.apply(ini, profiles.resolve(profiles.load_config(), arm))
+    ui.say(f"\n[{number}/{len(plan['steps'])}] {arm}{' (warm-up, not counted)' if step['warmup'] else ''}")
+    if "framework" in plan["arms"]:
+        input("Mod framework must be " + ("INSTALLED" if arm == "framework" else "REMOVED") + ". Then press Enter.")
+    started = time.time()
+    if not (launch_game and system.launch_game()):
+        ui.say("Start Palworld now.")
+    if not wait_for_game(True, LAUNCH_WAIT):
+        raise GameClosed(f"Palworld did not start within {LAUNCH_WAIT // 60} minutes")
+    start = key.label if system.IS_WINDOWS else "press Left Shift + F2 in the game"
+    lap = failures = 0
+    while lap < laps:
+        # Slow checks happen before the start key, not between the key and the recording.
+        prepared = system.describe()
+        if system.IS_WINDOWS and (pid := system.windows_game_pid()):
+            recorder.usable_counters(pid)
+        ui.say(f"Lap {lap + 1} of {laps}: go to the start of '{plan['scenario']}', then {start}. "
+               f"Play for {plan['seconds']} s" + (" until two beeps." if system.IS_WINDOWS else "."))
+        try:
+            _record_lap(session, step, launch=f"{number:03d}-{int(started)}", key=key, prepared=prepared)
+        except (recorder.RecordError, captures.CaptureError, OSError, subprocess.SubprocessError) as error:
+            if not system.game_running():
+                raise GameClosed(str(error)) from error
+            failures += 1
+            ui.beep(3)
+            ui.say(f"This lap was not saved: {error}")
+            session.incident(arm, f"lap not saved: {error}")
+            if failures >= MAX_FAILURES:
+                raise SessionError("three laps failed in a row; run 'palkit check'") from error
+            continue
+        ui.beep(2)
+        lap += 1
+        failures = 0
+    ui.say("Done. Quit Palworld now (title screen, then exit).")
+    wait_for_game(False)
+    lost = [cvar for cvar, (wanted, now) in profiles.status(ini).items()
+            if now is None or not profiles._same(wanted, now)]
+    if lost:
+        session.incident(arm, f"the game dropped {len(lost)} setting(s): {', '.join(lost[:5])}")
+
+
+def run(session, launch_game=True, key_name="F9", save_backup=True):
+    """Work through the remaining steps. Settings are always removed at the end or on Ctrl+C."""
+    plan, ini = session.plan, Path(session.plan["ini"])
+    if system.IS_WINDOWS:
+        recorder.find_presentmon()
+    if save_backup:
+        folder, new = backup.backup()
+        ui.say(f"Saves {'copied to' if new else 'already backed up in'} {folder}")
+    left = len(plan["steps"]) - plan["done"]
+    ui.say(f"{left} game launches left, about {session.minutes} minutes. "
+           "Ctrl+C stops safely; add --resume to continue later.")
+    crashes = 0
+    try:
+        with ui.StartKey(key_name) as key:
+            while not session.finished:
+                number = plan["done"] + 1
+                step = plan["steps"][plan["done"]]
+                since = time.time()
+                try:
+                    _run_step(session, step, number, launch_game, key)
+                except GameClosed as error:
+                    reports = system.crash_reports(since)
+                    crashes += 1
+                    session.incident(step["arm"], f"the game closed early. {error} {' | '.join(reports)}".strip())
+                    _drop_launch(session, number)
+                    ui.beep(3)
+                    ui.say("The game closed before this launch was finished. It will be repeated.")
+                    if crashes >= MAX_FAILURES:
+                        raise SessionError(f"the game closed early {crashes} times in a row with '{step['arm']}'. "
+                                           "Stopped; the report lists each case") from error
+                    continue
+                crashes = 0
+                plan["done"] = number
+                session.save()
+    finally:
+        # An open game rewrites Engine.ini on exit, so removing now could be undone.
+        if system.game_running():
+            ui.say("\nClose Palworld, then run 'palkit remove' to finish cleaning up.")
+        else:
+            profiles.remove(ini)
+
+
+def _drop_launch(session, number):
+    """Leave laps of an unfinished launch out of the report; the files stay."""
+    for meta in session.folder.glob("*/*/meta.json"):
+        data = json.loads(meta.read_text(encoding="utf-8"))
+        if str(data.get("launch", "")).startswith(f"{number:03d}-") and not data.get("discarded"):
+            data["discarded"] = True
+            meta.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

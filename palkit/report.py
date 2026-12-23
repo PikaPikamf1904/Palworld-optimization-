@@ -23,22 +23,57 @@ def load_run(folder):
     if (folder / "counters.csv").is_file():
         resources.update(captures.read_counters(folder / "counters.csv"))
     return {"name": folder.name, "meta": meta, "metrics": stats.summarize(capture["frames"]),
-            "cap": stats.detect_cap(capture["frames"]), "resources": resources}
+            "cap": stats.detect_cap(capture["frames"]), "resources": resources, "laps": 1}
+
+
+def _merge_laps(laps):
+    """Laps of one game launch share its luck, so together they count as one run."""
+    if len(laps) == 1:
+        return laps[0]
+    keys = set().union(*(lap["resources"] for lap in laps))
+    lowest = ("heat_limit_pct", "ram_available_gb_min", "cpu_speed_fade", "gpu_speed_fade")
+    resources = {}
+    for key in keys:
+        values = [lap["resources"][key] for lap in laps if key in lap["resources"]]
+        resources[key] = min(values) if key in lowest else statistics.fmean(values)
+    metrics = {key: statistics.fmean(lap["metrics"][key] for lap in laps) for key in laps[0]["metrics"]}
+    return dict(laps[0], metrics=metrics, resources=resources, laps=len(laps),
+                cap=next((lap["cap"] for lap in laps if lap["cap"]), None))
 
 
 def load_scenario(folder):
-    """Return ({arm: [run, ...]}, [problem, ...]). Warm-up runs are left out."""
-    arms, problems = {}, []
+    """Return ({arm: [run, ...]}, [problem, ...]). Warm-up and discarded laps are left out."""
+    launches, problems = {}, []
     for meta in sorted(Path(folder).glob("*/*/meta.json")):
         try:
-            if json.loads(meta.read_text(encoding="utf-8")).get("warmup"):
+            data = json.loads(meta.read_text(encoding="utf-8"))
+            if data.get("warmup") or data.get("discarded"):
                 continue
             run = load_run(meta.parent)
         except (ValueError, OSError, KeyError) as error:
             problems.append(f"{meta.parent.parent.name}/{meta.parent.name} skipped: {error}")
             continue
-        arms.setdefault(meta.parent.parent.name, []).append(run)
+        launch = data.get("launch") or run["name"]
+        launches.setdefault((meta.parent.parent.name, launch), []).append(run)
+    arms = {}
+    for (arm, _), laps in launches.items():
+        arms.setdefault(arm, []).append(_merge_laps(laps))
     return arms, problems
+
+
+def slowed_down(arms):
+    """True if runs got clearly slower as the session went on, whatever the arm."""
+    dated = []
+    for group in arms.values():
+        mean = statistics.fmean(r["metrics"]["avg_fps"] for r in group)
+        dated += [(r["name"], r["metrics"]["avg_fps"] / mean) for r in group if len(group) > 1]
+    values = [value for _, value in sorted(dated)]
+    half = len(values) // 2
+    if half < stats.MIN_RUNS:
+        return False
+    first, last = values[:half][:10], values[-half:][-10:]
+    return (statistics.fmean(last) < 0.97 * statistics.fmean(first)
+            and stats.permutation_p(first, last) < stats.ALPHA)
 
 
 def check_validity(arms):
@@ -55,6 +90,10 @@ def check_validity(arms):
     differs("Hardware, driver or power plan", lambda r: r["meta"]["system"].get("hardware"))
     differs("Proton version", lambda r: r["meta"]["system"].get("proton"))
     differs("In-game graphics settings", lambda r: r["meta"]["system"].get("game_settings"))
+    if len({run["laps"] for run in runs}) > 1:
+        warnings.append("Some launches have fewer laps than others.")
+    if slowed_down(arms):
+        warnings.append("Runs got slower as the session went on. Suspect heat or a filling memory; let the PC rest.")
     typical = statistics.median(run["metrics"]["seconds"] for run in runs)
     baseline_ini = {r["meta"]["system"].get("engine_ini_sha") for r in arms.get("vanilla", [])} - {None}
     for arm, group in arms.items():
@@ -73,6 +112,17 @@ def check_validity(arms):
                 warnings.append(f"{label} ran on battery power.")
             if run["cap"]:
                 warnings.append(f"{label} looks capped at {run['cap']} FPS, which hides gains.")
+            heat = run["resources"]
+            if heat.get("heat_limit_pct", 100) < 100:
+                warnings.append(f"{label}: Windows limited the CPU because of heat "
+                                f"(down to {heat['heat_limit_pct']:.0f}%).")
+            for key, part in (("cpu_speed_fade", "CPU"), ("gpu_speed_fade", "GPU")):
+                if heat.get(key, 1) < 0.9:
+                    warnings.append(f"{label}: {part} speed fell {1 - heat[key]:.0%} during the run; check heat.")
+            busy = [f"{name} {percent:.0f}%" for name, percent in run["meta"]["system"].get("background") or []
+                    if percent >= 5]
+            if busy:
+                warnings.append(f"{label}: other programs were busy: {', '.join(busy)}.")
             speed = run["resources"].get("cpu_performance_pct")
             others = [r["resources"].get("cpu_performance_pct") for r in runs]
             others = [v for v in others if v]
@@ -96,12 +146,19 @@ def compare(folder, baseline="vanilla"):
         entry = {"runs": len(group),
                  "metrics": {m: [r["metrics"][m] for r in group] for m in stats.METRICS},
                  "resources": {k: v for k in RESOURCES if (v := _mean(group, k)) is not None},
-                 "load_seconds": [r["meta"]["load_seconds"] for r in group if r["meta"].get("load_seconds")]}
+                 "visible": {m: stats.smallest_visible_change([r["metrics"][m] for r in group])
+                             for m in stats.METRICS}}
         if arm != baseline:
             entry["verdicts"] = {
                 m: stats.judge(m, [r["metrics"][m] for r in arms[baseline]], entry["metrics"][m])
                 for m in stats.METRICS}
         result["arms"][arm] = entry
+    state = Path(folder) / "session.json"
+    if state.is_file():
+        plan = json.loads(state.read_text(encoding="utf-8"))
+        result["incidents"] = plan.get("incidents", [])
+        if plan.get("done", 0) < len(plan.get("steps", [])):
+            result["warnings"].insert(0, "The session is unfinished; continue it with --resume.")
     result["system"] = arms[baseline][0]["meta"]["system"]
     return result
 
@@ -120,11 +177,13 @@ def to_markdown(result):
     if result["warnings"]:
         lines += ["## Read this first", ""] + [f"- {w}" for w in result["warnings"]] + [""]
     base = result["arms"][result["baseline"]]
-    lines += [f"## Baseline: {result['baseline']} ({base['runs']} runs)", "", "| Metric | Mean | Lowest | Highest |",
-              "|---|---|---|---|"]
+    lines += [f"## Baseline: {result['baseline']} ({base['runs']} runs)", "",
+              "| Metric | Mean | Lowest | Highest | Smallest change you could see |", "|---|---|---|---|---|"]
     for metric, values in base["metrics"].items():
         label, unit, _ = stats.METRICS[metric]
-        lines.append(f"| {label} ({unit}) | {statistics.fmean(values):.1f} | {min(values):.1f} | {max(values):.1f} |")
+        visible = base["visible"][metric]
+        lines.append(f"| {label} ({unit}) | {statistics.fmean(values):.1f} | {min(values):.1f} | {max(values):.1f} "
+                     f"| {'needs 4 runs' if visible is None else f'about {visible:.0%}'} |")
     for arm, entry in result["arms"].items():
         if arm == result["baseline"]:
             continue
@@ -136,17 +195,15 @@ def to_markdown(result):
             lines.append(f"| {label} ({unit}) | {verdict['baseline']:.1f} | {verdict['candidate']:.1f} "
                          f"| {change} | {verdict['verdict']} |")
     keys = [k for k in RESOURCES if any(k in e["resources"] for e in result["arms"].values())]
-    loads = any(e["load_seconds"] for e in result["arms"].values())
-    if keys or loads:
+    if keys:
         lines += ["", "## Resource use (mean)", "", "| | " + " | ".join(result["arms"]) + " |",
                   "|---" * (len(result["arms"]) + 1) + "|"]
         for key in keys:
             cells = [f"{e['resources'][key]:.1f}" if key in e["resources"] else "-" for e in result["arms"].values()]
             lines.append(f"| {RESOURCES[key][0]} ({RESOURCES[key][1]}) | " + " | ".join(cells) + " |")
-        if loads:
-            cells = [f"{statistics.fmean(e['load_seconds']):.1f}" if e["load_seconds"] else "-"
-                     for e in result["arms"].values()]
-            lines.append("| World load, hand-timed (s) | " + " | ".join(cells) + " |")
-    lines += ["", ("Verdicts use an exact permutation test on run averages (p < 0.05) and ignore changes under 2%. "
+    if result.get("incidents"):
+        lines += ["", "## Crashes and repeated laps", ""]
+        lines += [f"- {i['time']} {i['arm']}: {i['text']}" for i in result["incidents"]]
+    lines += ["", ("Verdicts use an exact permutation test on per-launch averages (p < 0.05) and ignore changes under 2%. "
               "Eight metrics are tested, so treat one isolated verdict with caution."), ""]
     return "\n".join(lines)

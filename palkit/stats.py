@@ -76,6 +76,20 @@ def detect_cap(frames):
     return None
 
 
+# Two-sided 5% test with 80% power: t(0.975) + t(0.8) for 2n - 2 degrees of freedom.
+_DETECT = {4: 3.35, 5: 3.20, 6: 3.11, 7: 3.05, 8: 3.01, 9: 2.99, 10: 2.96}
+
+
+def smallest_visible_change(values, runs=None):
+    """Roughly the smallest relative change this much run-to-run noise lets us detect."""
+    runs = runs or len(values)
+    mean = statistics.fmean(values)
+    if len(values) < MIN_RUNS or not mean:
+        return None
+    noise = statistics.stdev(values) / mean
+    return max(MIN_EFFECT, _DETECT[min(max(runs, 4), 10)] * noise * math.sqrt(2 / runs))
+
+
 def permutation_p(a, b):
     """Exact two-sided permutation test on the difference of means."""
     pooled = list(a) + list(b)

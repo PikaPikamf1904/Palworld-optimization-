@@ -4,13 +4,11 @@ import argparse
 import getpass
 import json
 import os
-import random
 import subprocess
 import sys
-import time
 from pathlib import Path
 
-from . import TESTED_GAME_VERSION, ammo, captures, profiles, recorder, report, system
+from . import TESTED_GAME_VERSION, ammo, backup, bundle, captures, checks, profiles, recorder, report, session, system
 
 
 def ini_path(args):
@@ -108,77 +106,82 @@ def cmd_steamos(args):
         print("Press Left Shift + F2 in game to start logging.")
 
 
-def session_order(arms, runs, seed):
-    """Every arm once per round, in shuffled order, so drift hits all arms equally."""
-    generator = random.Random(seed)
-    order = []
-    for _ in range(runs):
-        block = list(arms)
-        generator.shuffle(block)
-        order += block
-    return order
-
-
-def record_once(args, arm, warmup, load_seconds):
-    if system.IS_WINDOWS:
-        recorder.record_windows(args.scenario, arm, args.seconds, args.delay, warmup, load_seconds)
-        return
-    stamp = time.time()
-    input(f"Press Left Shift + F2 in game, play the route for {args.seconds} s, then press Enter.")
-    log = recorder.newest_mangohud_log(stamp)
-    if log is None:
-        raise recorder.RecordError("no new MangoHud log appeared")
-    seconds = sum(captures.read_frames(log)["frames"]) / 1000
-    if seconds < 0.9 * args.seconds:
-        raise recorder.RecordError(f"the log covers only {seconds:.0f} of {args.seconds} seconds")
-    recorder.import_log(log, args.scenario, arm, warmup, load_seconds)
-
-
 def cmd_session(args):
-    config = profiles.load_config()
-    arms = args.arms.split(",")
-    if "vanilla" not in arms or len(set(arms)) != len(arms):
-        raise profiles.ProfileError("--arms must include vanilla and have no repeats")
-    for arm in arms:
-        if arm not in ("vanilla", "framework"):
-            profiles.resolve(config, arm)
-    if system.IS_WINDOWS:
-        recorder.find_presentmon()
-    ini = ini_path(args)
-    if profiles.status(ini):
-        raise profiles.ProfileError("palkit settings are already applied; run 'palkit remove' first")
-    order = [(arms[0], True)] + [(arm, False) for arm in session_order(arms, args.runs, args.seed)]
-    print(f"{len(order)} runs, about {len(order) * (args.seconds + 240) // 60} minutes. Ctrl+C stops safely.")
-    try:
-        for number, (arm, warmup) in enumerate(order, 1):
-            input(f"\n[{number}/{len(order)}] Close Palworld, then press Enter.")
-            while system.game_running():
-                input("Palworld is still running. Close it, then press Enter.")
-            profiles.remove(ini)
-            if arm not in ("vanilla", "framework"):
-                profiles.apply(ini, profiles.resolve(config, arm))
-            if "framework" in arms:
-                print("Mod framework must be " + ("INSTALLED" if arm == "framework" else "REMOVED") + " for this run.")
-            print(f"Run: {arm}{' (warm-up, not counted)' if warmup else ''}")
-            input("Start Palworld. Press Enter at the moment you open the world.")
-            began = time.monotonic()
-            input("Press Enter as soon as you can move.")
-            load_seconds = round(time.monotonic() - began, 1)
-            input(f"Go to the start of '{args.scenario}', then press Enter.")
-            while True:
-                try:
-                    record_once(args, arm, warmup, load_seconds)
-                    break
-                except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
-                    print(f"This run was not saved: {error}")
-                    input("Return to the start of the route and press Enter to retry, or Ctrl+C to stop.")
-    finally:
-        # An open game rewrites Engine.ini on exit, so removing now could be undone.
-        if system.game_running():
-            print("\nClose Palworld, then run 'palkit remove' to finish cleaning up.")
-        else:
-            profiles.remove(ini)
-    write_report(recorder.RESULTS / args.scenario, "vanilla")
+    if args.restart:
+        session.Session.set_aside(args.scenario)
+    if args.resume:
+        current = session.Session.load(args.scenario)
+    else:
+        ini = ini_path(args)
+        if profiles.status(ini):
+            raise profiles.ProfileError("palkit settings are already applied; run 'palkit remove' first")
+        if not args.arms:
+            raise session.SessionError("--arms is needed, for example --arms vanilla,low-end")
+        current = session.Session.create(args.scenario, args.arms.split(","), args.runs, args.seconds, args.laps,
+                                         args.seed, ini)
+    session.run(current, not args.no_launch, args.key, not args.no_backup)
+    write_report(current.folder, "vanilla")
+
+
+def cmd_check(args):
+    results = checks.run()
+    print(checks.to_text(results))
+    if any(state == checks.FAIL for _, state, _ in results):
+        raise RuntimeError("fix the lines marked FAIL before benchmarking")
+
+
+def cmd_bundle(args):
+    print(f"Saved {bundle.create(args.output)}\nIt has no saves, account names or Steam ids. Look inside before posting it.")
+
+
+def cmd_backup(args):
+    if args.verify:
+        folder = backup.newest(Path(args.to) if args.to else None)
+        if folder is None:
+            raise backup.BackupError("there is no backup yet")
+        damaged = backup.verify(folder)
+        if damaged:
+            raise backup.BackupError(f"{len(damaged)} file(s) in {folder} are missing or changed")
+        print(f"{folder} is complete.")
+        return
+    folder, new = backup.backup(target=args.to)
+    print(f"{'Copied and verified' if new else 'Nothing changed since'} {folder}")
+
+
+MENU = (("Check this PC", ["check"]), ("Benchmark a profile", None), ("Apply a profile", None),
+        ("Undo all settings", ["remove"]), ("Copy my saves to a safe place", ["backup-saves"]),
+        ("Pack results to send to someone", ["bundle"]))
+
+
+def ask_profile():
+    names = list(profiles.load_config()["profiles"])
+    print("\n".join(f"  {n}. {name}" for n, name in enumerate(names, 1)))
+    choice = input("Which profile? ").strip()
+    return names[int(choice) - 1] if choice.isdigit() and 0 < int(choice) <= len(names) else None
+
+
+def menu():
+    """Shown when palkit is started without a command, for example by double-clicking."""
+    while True:
+        print("\nPalworld optimization kit")
+        print("\n".join(f"  {n}. {text}" for n, (text, _) in enumerate(MENU, 1)) + "\n  0. Quit")
+        choice = input("Choose a number: ").strip()
+        if choice in ("0", ""):
+            return 0
+        if not choice.isdigit() or int(choice) > len(MENU):
+            continue
+        command = MENU[int(choice) - 1][1]
+        if command is None and (name := ask_profile()):
+            if choice == "3":
+                command = ["apply", name]
+            else:
+                scenario = input("Name for this test, for example travel: ").strip() or "travel"
+                command = ["session", scenario, "--arms", f"vanilla,{name}"]
+                state = recorder.RESULTS / scenario / session.STATE
+                if state.is_file() and not session.Session.load(scenario).finished:
+                    command = ["session", scenario, "--resume"]
+        if command:
+            main(command)
 
 
 def write_report(folder, baseline):
@@ -217,7 +220,7 @@ def cmd_ammo_check(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="palkit", description="Palworld benchmark and settings kit")
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command")
 
     def add(name, function, text):
         command = commands.add_parser(name, help=text, description=text)
@@ -245,14 +248,25 @@ def build_parser():
             command.add_argument("log")
         if name == "remove":
             command.add_argument("name", nargs="?")
-    session = add("session", cmd_session, "guided benchmark of several arms")
-    session.add_argument("scenario")
-    session.add_argument("--arms", required=True, help="comma-separated, e.g. vanilla,low-end")
-    session.add_argument("--runs", type=positive, default=5)
-    session.add_argument("--seconds", type=positive, default=120)
-    session.add_argument("--delay", type=positive, default=5)
-    session.add_argument("--seed", type=int, default=1)
-    session.add_argument("--ini")
+    guided = add("session", cmd_session, "guided benchmark of several arms")
+    guided.add_argument("scenario", help="any name, for example travel")
+    guided.add_argument("--arms", help="comma-separated, e.g. vanilla,low-end")
+    guided.add_argument("--runs", type=positive, default=5, help="game launches per arm (default 5)")
+    guided.add_argument("--laps", type=positive, default=2, help="recordings per launch (default 2)")
+    guided.add_argument("--seconds", type=positive, default=60, help="length of one recording (default 60)")
+    guided.add_argument("--key", default="F9", help="start key on Windows (default F9)")
+    guided.add_argument("--resume", action="store_true", help="continue an interrupted session")
+    guided.add_argument("--restart", action="store_true", help="set old results aside and begin again")
+    guided.add_argument("--no-launch", action="store_true", help="start the game yourself")
+    guided.add_argument("--no-backup", action="store_true", help="do not copy the saves first")
+    guided.add_argument("--seed", type=int, default=1)
+    guided.add_argument("--ini")
+    add("check", cmd_check, "look for anything that would spoil a benchmark")
+    packed = add("bundle", cmd_bundle, "pack results into one zip that is safe to send")
+    packed.add_argument("--output")
+    saves = add("backup-saves", cmd_backup, "copy your saves and verify the copy")
+    saves.add_argument("--to", help="folder for the copies")
+    saves.add_argument("--verify", action="store_true", help="only check the newest copy")
     record = add("record", cmd_record, "save one run (on SteamOS: the newest MangoHud log)")
     imported = add("import", cmd_import, "add an existing PresentMon or MangoHud CSV")
     imported.add_argument("file")
@@ -281,6 +295,8 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
+        if args.command is None:
+            return menu()
         args.function(args)
     except (KeyboardInterrupt, EOFError):
         print("\nStopped.", file=sys.stderr)
