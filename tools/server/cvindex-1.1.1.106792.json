@@ -1,0 +1,406 @@
+{
+ "Pal.SaveGame.CharacterCollectWorldSaveDataThreadCount": {
+  "addr": 200280688,
+  "kind": "ref",
+  "type": "i"
+ },
+ "Pal.SaveGame.SaveToMemoryThreadCount": {
+  "addr": 200280740,
+  "kind": "ref",
+  "type": "i"
+ },
+ "Pal.SaveGame.SaveToMemoryThreadPriority": {
+  "addr": 200280744,
+  "kind": "ref",
+  "type": "i"
+ },
+ "TaskGraph.NumWorkerThreadsToIgnore": null,
+ "TaskGraph.UseBackgroundWorkers": null,
+ "TaskGraph.UseHighPriorityWorkers": null,
+ "a.ForceParallelAnimUpdate": {
+  "addr": 205846168,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "a.ParallelAnimEvaluation": {
+  "addr": 205846120,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "a.URO.Enable": {
+  "addr": 205847272,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "ai.DeprojectTraces": null,
+ "ai.ProfilerCapture": null,
+ "foliage.DensityScale": {
+  "addr": 205907048,
+  "kind": "ptr",
+  "type": "f"
+ },
+ "gc.ActorClusteringEnabled": {
+  "addr": 200315260,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.AllowIncrementalReachability": null,
+ "gc.AllowParallelGC": {
+  "addr": 200306744,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.BlueprintClusteringEnabled": {
+  "addr": 205829152,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.CreateGCClusters": {
+  "addr": 200306808,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.IncrementalBeginDestroyEnabled": {
+  "addr": 200306740,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.IncrementalGCTimePerFrame": {
+  "addr": 200316952,
+  "kind": "ref",
+  "type": "f"
+ },
+ "gc.LowMemory.TimeBetweenPurgingPendingKillObjects": {
+  "addr": 200316940,
+  "kind": "ref",
+  "type": "f"
+ },
+ "gc.MaxObjectsInGame": {
+  "addr": 204504544,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.MaxObjectsNotConsideredByGC": {
+  "addr": 204504472,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.MinDesiredObjectsPerSubTask": {
+  "addr": 200306736,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.MultithreadedDestructionEnabled": {
+  "addr": 204492824,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.NumRetriesBeforeForcingGC": {
+  "addr": 200306756,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.PendingKillEnabled": {
+  "addr": 200306772,
+  "kind": "ref",
+  "type": "i"
+ },
+ "gc.TimeBetweenPurgingPendingKillObjects": {
+  "addr": 200316932,
+  "kind": "ref",
+  "type": "f"
+ },
+ "n.AllowAsyncTick": null,
+ "net.MaxNetTickRate": null,
+ "net.ServerMaxTickRate": null,
+ "p.Chaos.PerParticleCollision": null,
+ "p.Chaos.Solver.Multithreaded": null,
+ "p.RigidBodyNode": {
+  "addr": 205685056,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "pal.AsyncMovement": {
+  "addr": 203283792,
+  "kind": "ref",
+  "type": "i"
+ },
+ "pal.CustomURO.Enabled": {
+  "addr": 200280216,
+  "kind": "ref",
+  "type": "?"
+ },
+ "pal.DisableCharacterContainerSaveDataCache": {
+  "addr": 203307336,
+  "kind": "ptr",
+  "type": "?"
+ },
+ "pal.DisableItemContainerSaveDataCache": {
+  "addr": 203321272,
+  "kind": "ptr",
+  "type": "?"
+ },
+ "pal.MapObjectManager.SweepInvalidWeakObjectInMapsInterval": {
+  "addr": 203329880,
+  "kind": "ptr",
+  "type": "f"
+ },
+ "pal.NPCSpawner.ForceLegacySpawnCheck": {
+  "addr": 203334760,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "pal.NavDiag": {
+  "addr": 203334568,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "pal.NavSharedCollisionData": {
+  "addr": 206222608,
+  "kind": "ptr",
+  "type": "?"
+ },
+ "pal.ObjectCollector.UseSpatialGrid": {
+  "addr": 200280708,
+  "kind": "ref",
+  "type": "i"
+ },
+ "pal.ProductionReservation.DisplayMaxFacilitiesPerTick": {
+  "addr": 203300248,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "pal.SignificanceManager.EnableSort": {
+  "addr": 203345720,
+  "kind": "ptr",
+  "type": "?"
+ },
+ "pal.WorldPartition.QuerySource.UseDataLayers": {
+  "addr": 203345848,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.AmbientOcclusionLevels": {
+  "addr": 204892112,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.CapsuleShadows": {
+  "addr": 200310784,
+  "kind": "ref",
+  "type": "i"
+ },
+ "r.ContactShadows": {
+  "addr": 203447768,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.DepthOfFieldQuality": {
+  "addr": 203447672,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.DistanceFieldAO": {
+  "addr": 200310848,
+  "kind": "ref",
+  "type": "i"
+ },
+ "r.LensFlareQuality": {
+  "addr": 205334336,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.Lumen.DiffuseIndirect.Allow": {
+  "addr": 205075632,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.Lumen.Reflections.Allow": {
+  "addr": 205120224,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.MaxAnisotropy": {
+  "addr": 203448128,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.MotionBlurQuality": {
+  "addr": 203447552,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.RefractionQuality": {
+  "addr": 205459752,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.SSR.Quality": {
+  "addr": 205472256,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.Shadow.CSM.MaxCascades": {
+  "addr": 205459896,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.Shadow.DistanceScale": {
+  "addr": 203448608,
+  "kind": "ptr",
+  "type": "f"
+ },
+ "r.Shadow.MaxResolution": {
+  "addr": 203448152,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.Streaming.PoolSize": {
+  "addr": 206095104,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.TranslucencyLightingVolumeDim": {
+  "addr": 200313316,
+  "kind": "ref",
+  "type": "i"
+ },
+ "r.VolumetricCloud": {
+  "addr": 205583976,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "r.VolumetricFog": {
+  "addr": 200313344,
+  "kind": "ref",
+  "type": "i"
+ },
+ "s.AsyncLoadingThreadEnabled": {
+  "addr": 204488944,
+  "kind": "ref",
+  "type": "i"
+ },
+ "s.AsyncLoadingTimeLimit": {
+  "addr": 200314924,
+  "kind": "ref",
+  "type": "f"
+ },
+ "s.ContinuouslyIncrementalGCWhileLevelsPendingPurge": {
+  "addr": 200314964,
+  "kind": "ref",
+  "type": "i"
+ },
+ "s.EventDrivenLoaderEnabled": {
+  "addr": 204488984,
+  "kind": "ref",
+  "type": "i"
+ },
+ "s.ForceGCAfterLevelStreamedOut": {
+  "addr": 200314960,
+  "kind": "ref",
+  "type": "i"
+ },
+ "s.LevelStreamingActorsUpdateTimeLimit": {
+  "addr": 200314932,
+  "kind": "ref",
+  "type": "f"
+ },
+ "s.PriorityAsyncLoadingExtraTime": {
+  "addr": 200314928,
+  "kind": "ref",
+  "type": "f"
+ },
+ "t.IdleWhenNotForeground": {
+  "addr": 203448056,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "t.MaxFPS": {
+  "addr": 206101656,
+  "kind": "ptr",
+  "type": "f"
+ },
+ "tick.AllowAsyncComponentRegistration": null,
+ "tick.AllowAsyncTickCleanup": {
+  "addr": 206099640,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "tick.AllowAsyncTickDispatch": {
+  "addr": 206099616,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "tick.AllowConcurrentTickQueue": {
+  "addr": 206099592,
+  "kind": "ptr",
+  "type": "i"
+ },
+ "wp.Runtime.AsyncWorldPartitionSpatialHashStreaming": {
+  "addr": 200317160,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.AsyncWorldPartitionSpatialHashStreamingDispatchEndTickGroup": {
+  "addr": 200317184,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.AsyncWorldPartitionSpatialHashStreamingDispatchStartTickGroup": {
+  "addr": 200317180,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.AsyncWorldPartitionSpatialHashStreamingDispatchTickGroup": {
+  "addr": 200317176,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.AsyncWorldPartitionSpatialHashStreamingResultMaxFrameAge": {
+  "addr": 200317172,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.AsyncWorldPartitionSpatialHashStreamingSourcesPerTask": {
+  "addr": 200317164,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.AsyncWorldPartitionSpatialHashStreamingWorkerMode": {
+  "addr": 200317168,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.BlockOnSlowStreaming": {
+  "addr": 200317156,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.EnableServerStreaming": {
+  "addr": 206122896,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.EnableServerStreamingOut": {
+  "addr": 200317109,
+  "kind": "ref",
+  "type": "?"
+ },
+ "wp.Runtime.ForceRuntimeSpatialHashZCulling": {
+  "addr": 200317132,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.HLOD": null,
+ "wp.Runtime.LevelStreamingContinuouslyIncrementalGCWhileLevelsPendingPurgeForWP": {
+  "addr": 200317188,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.MaxLoadingStreamingCells": {
+  "addr": 200317152,
+  "kind": "ref",
+  "type": "i"
+ },
+ "wp.Runtime.UpdateStreaming.Enabled": null
+}

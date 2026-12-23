@@ -1,0 +1,9 @@
+{
+  "pristine": "/home/pal/A",
+  "work": "/home/pal",
+  "user": "pal",
+  "cpus": [2, 3],
+  "arms": {
+    "baseline": {"description": "no world file: the server makes a new one"}
+  }
+}
