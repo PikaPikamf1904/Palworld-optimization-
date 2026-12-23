@@ -45,6 +45,7 @@ cleanup() {
     for pid in $PIDS; do kill "$pid" 2>/dev/null; done
     # Only the vkcube processes this script started (matched by their unique --c count).
     for count in $VK_COUNTS; do pkill -f -- "vkcube --c $count " 2>/dev/null; done
+    pkill -f -- "$WORK/bin/" 2>/dev/null   # the session stand-in, only from this run
     sleep 0.5
     rm -rf "$WORK"
 }
@@ -144,12 +145,12 @@ for round in $(seq 1 "$RUNS"); do
             say_fail "one log per run ($arm round $round)" "expected one new log, found $((after - before))"
             continue
         fi
-        csv=$(newest_log "$K1/mangohud-logs")
-        out=$(kit_run "$K1" import "$csv" $SCENARIO "$arm" 2>&1)
-        case "$out" in Saved*) ;; *) arm_ok=0; say_fail "import ($arm round $round)" "$out" ;; esac
+        sleep 4   # MangoHud keeps writing for a few seconds; record refuses a log that is still growing
+        out=$(kit_run "$K1" record "$SCENARIO" "$arm" --seconds $LOG_SECONDS 2>&1)
+        case "$out" in *Saved*) ;; *) arm_ok=0; say_fail "record ($arm round $round)" "$out" ;; esac
     done
 done
-if [ "$arm_ok" -eq 1 ]; then say_pass "two arms recorded and imported" "$RUNS runs each, $(basename "$K1")/results"; fi
+if [ "$arm_ok" -eq 1 ]; then say_pass "two arms recorded" "$RUNS runs each, $(basename "$K1")/results"; fi
 
 RESULTS="$K1/results/$SCENARIO"
 for arm in small large; do
@@ -261,7 +262,8 @@ VK_COUNTS="$VK_COUNTS $COUNT7"
 info7=$(HOME="$HOMEDECK" kit_run "$K1" info 2>&1); status7=$?
 if [ "$status7" -eq 0 ]; then
     HOME="$HOMEDECK" run_vkcube "$K1" "$LINE" 640 480 "$COUNT7" $((AUTOSTART + LOG_SECONDS + 3))
-    out7=$(HOME="$HOMEDECK" kit_run "$K1" record "$SCENARIO" deckhome 2>&1); status7b=$?
+    sleep 4
+    out7=$(HOME="$HOMEDECK" kit_run "$K1" record "$SCENARIO" deckhome --seconds $LOG_SECONDS 2>&1); status7b=$?
     leftover=$(find "$HOMEDECK" \( -name results -o -name mangohud-logs -o -name mangohud.conf -o -name Engine.ini \) | head -3)
     if [ "$status7b" -eq 0 ] && [ -z "$leftover" ] && ! echo "$out7" | grep -q "usage:"; then
         say_pass "HOME=/home/deck-style path" "info, steamos and record work; nothing written under HOME"
@@ -281,7 +283,7 @@ newest_in_k1=$(newest_log "$K1/mangohud-logs")
 if [ -n "$newest_in_k1" ]; then
     awk -F, 'BEGIN { OFS = "," } NR <= 2 { print; next } { $1 = $1 + 1; print }' "$newest_in_k1" > "$stale"
     touch -d '2020-01-01 00:00:00' "$stale"
-    out8=$(kit_run "$K8" record "$SCENARIO" stale 2>&1); status8=$?
+    out8=$(kit_run "$K8" record "$SCENARIO" stale --seconds $LOG_SECONDS 2>&1); status8=$?
     if refused "$status8" "$out8"; then
         say_pass "stale log not saved" "record refused: $out8"
     else
@@ -315,12 +317,52 @@ cmd10=${LINE10//%command%/$CPUS vkcube --c $COUNT10 --width 640 --height 480 --p
 (cd "$K10" && timeout 40 bash -c "$cmd10") >>"$WORK/vkcube.log" 2>&1 &
 PIDS="$PIDS $!"
 sleep 6
-out10=$(kit_run "$K10" record "$SCENARIO" live 2>&1); status10=$?
+out10=$(kit_run "$K10" record "$SCENARIO" live --seconds 30 2>&1); status10=$?
 for count in $COUNT10; do pkill -f -- "vkcube --c $count " 2>/dev/null; done
 if refused "$status10" "$out10"; then
     say_pass "log still being written" "record refused: $out10"
 else
     say_fail "log still being written" "record saved a log that was still being written: $out10"
+fi
+
+# ---- 11. palkit session completes on Linux, with vkcube standing in for the game ----
+# session finds the game by its Windows process name and starts it through Steam.
+# A symlink with that name points at vkcube, and the launch hook starts it. Only this script does that.
+K11="$WORK/kit-session"
+make_kit "$K11"
+mkdir -p "$WORK/bin"
+ln -sf "$(command -v vkcube)" "$WORK/bin/Palworld-Win64-Shipping.exe"
+: > "$WORK/Engine.ini"
+cat > "$WORK/session-driver.py" <<'PY'
+import os, subprocess, sys
+kit, ini, scenario, seconds, vk = sys.argv[1:6]
+stand_in = os.environ["STAND_IN"]  # from the environment: pgrep -f reads argv, so the name must not be in it
+sys.path.insert(0, kit)
+import palkit.__main__ as cli
+from palkit import recorder, system
+AUTOSTART = 8  # the stand-in logs from 8 s after launch, so the lap has started first
+original = recorder.write_mangohud_config
+recorder.write_mangohud_config = lambda secs, autostart=None: original(int(secs), AUTOSTART)
+def launch_stand_in():
+    command = original(int(seconds), AUTOSTART).replace("%command%", f"{stand_in} {vk}")
+    subprocess.Popen(["timeout", "30", "bash", "-c", command], start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
+system.launch_game = launch_stand_in
+code = cli.main(["session", scenario, "--arms", "vanilla", "--runs", "1", "--laps", "1", "--seconds", seconds,
+                 "--no-check", "--no-backup", "--ini", ini])
+print("SESSION_EXIT", code)
+PY
+(cd "$K11" && STAND_IN="$WORK/bin/Palworld-Win64-Shipping.exe" timeout 170 python3 -I "$WORK/session-driver.py" \
+    "$K11" "$WORK/Engine.ini" session-test 4 "--c 1000000 --width 640 --height 480 --present_mode 2" \
+    > "$WORK/session.txt" 2>&1)
+runs11=$(find "$K11/results/session-test" -name meta.json 2>/dev/null | wc -l)
+if grep -q "^SESSION_EXIT 0" "$WORK/session.txt" && [ -f "$K11/results/session-test/report.md" ] \
+   && [ "$runs11" -eq 2 ] && grep -q '"done": 2' "$K11/results/session-test/session.json" \
+   && ! grep -q "not saved" "$WORK/session.txt"; then
+    say_pass "palkit session on Linux" "2 launches (1 warm-up, 1 counted), 2 runs saved, report written"
+else
+    say_fail "palkit session on Linux" "exit line: $(grep SESSION_EXIT "$WORK/session.txt"); saved runs: $runs11; last lines: $(tail -2 "$WORK/session.txt" | tr '\n' ' ')"
 fi
 
 echo "Passed $PASSED, failed $FAILED"
