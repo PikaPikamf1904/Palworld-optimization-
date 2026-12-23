@@ -9,7 +9,7 @@
 | RAM | 16 GB DDR5 | 32 GB |
 | OS | SteamOS 3 (Arch-based) | Windows 11 |
 
-Two things to watch: 16 GB RAM is the minimum rather than the recommended amount, and 8 GB of VRAM can fill up at 4K textures.
+Two things to watch: 16 GB RAM is the minimum rather than the recommended amount, and 8 GB of VRAM may not be enough at 4K with high textures. Both are untested.
 
 ## Plan
 
@@ -31,7 +31,7 @@ The `steam-machine` profile is the same as Vanilla+ for now. Settings will be ad
 
 - [ ] Finish SteamOS updates and restart.
 - [ ] Install Palworld and let shader pre-caching finish.
-- [ ] Copy your saves somewhere safe before Steam Cloud syncs.
+- [ ] **Before the first launch:** copy the `SaveGames` folder from your current PC to a USB drive, in case Steam Cloud syncs the wrong way.
 - [ ] Play 10 minutes. Note crashes, controller problems, sound, and sleep/wake.
 - [ ] Write down the SteamOS version, Proton version, output resolution and refresh rate.
 
@@ -46,6 +46,7 @@ The `steam-machine` profile is the same as Vanilla+ for now. Settings will be ad
 
 ### 3. Baseline (45 min)
 
+- [ ] Copy `SaveGames` somewhere safe. The game autosaves during benchmarks.
 - [ ] Choose a 2-minute travel route and a fixed spot in your biggest base.
 - [ ] `./palkit.sh session travel --arms vanilla --runs 5`
 - [ ] `./palkit.sh session large-base --arms vanilla --runs 5`
@@ -59,10 +60,10 @@ The `steam-machine` profile is the same as Vanilla+ for now. Settings will be ad
 
 ### 5. Optional: UE4SS (30 min)
 
-- [ ] Install UE4SS and PalkitProbe, add the override above, and load a world.
+- [ ] Install UE4SS and PalkitProbe, then use this single launch option (it replaces the logging one): `WINEDLLOVERRIDES="dwmapi=n,b" %command%`. Load a world.
 - [ ] `./palkit.sh verify path/to/UE4SS.log`
 - [ ] Check the controller still works.
-- [ ] Remove the UE4SS files and the launch option. Check that the game starts normally.
+- [ ] Remove the UE4SS files and put the logging launch option back. Check that the game starts normally.
 
 ### Send back
 

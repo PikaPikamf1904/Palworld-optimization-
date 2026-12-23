@@ -2,18 +2,18 @@
 
 For the Lenovo Yoga 7i: i7-1355U, Iris Xe, 16 GB shared between CPU and GPU.
 
-**What to expect:** the GPU is almost certainly the limit, so resolution and GPU settings matter most. One published test had an 80-unit Iris Xe averaging 16 FPS at 1080p Low on an early 2024 version (Notebookcheck). Do not expect 60 FPS. A steady 30 is a sensible first target.
+**What to expect:** the GPU is probably the limit, which would make resolution and GPU settings matter most. The first benchmark will confirm or refute this. Notebookcheck's database reportedly lists an 80-unit Iris Xe at 16 FPS average, 1080p Low, in an article from January 2024. That is an older game version and not this laptop. Do not expect 60 FPS. A steady 30 is a sensible first target.
 
 ## Do these first
 
-They are free, need no mod, and will probably help more than any profile. Change one at a time.
+They are free and need no mod. None has been measured on this laptop yet, but I expect them to help more than any profile. Change one at a time.
 
 1. **Plug in** and choose the performance power mode (Fn+Q on many Lenovo laptops; Windows Settings > Power).
 2. **Check memory:** `.\palkit info` lists `ram_modules`. One module means half the memory bandwidth, which hurts integrated graphics badly.
 3. **Update the Intel graphics driver** from Intel or Lenovo.
-4. **Lower the resolution** to 1280x800 (or 1280x720). This is the biggest lever.
+4. **Lower the resolution** to 1280x800 (or 1280x720). I expect this to help most.
 5. Set every graphics option to its lowest, then turn on upscaling (FSR or TSR) in Performance mode.
-6. **Cap at 30 FPS.** An even 30 feels better than 25 to 45, and keeps the laptop cooler.
+6. **Cap at 30 FPS.** An even 30 usually feels better than swinging between 25 and 45. This is for playing: **turn the cap off for benchmarks**, or it hides any gain.
 7. Leave frame generation off. It adds delay at low frame rates.
 8. Close browsers and launchers. With 16 GB shared, free memory is graphics memory.
 9. In a big base, fewer working Pals and fewer placed objects reduce CPU load. That is a play choice, so no profile changes it.

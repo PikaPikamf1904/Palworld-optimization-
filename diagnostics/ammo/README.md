@@ -4,6 +4,8 @@ For a PC where unmodded Palworld does not use up ammo. Takes about 20 minutes. S
 
 ## What we know (v1.1.1)
 
+The first and third points come from official patch notes. The others come from reading the server program and its settings file; none was seen happening in a running game.
+
 - No official patch note describes this exact bug. Two related ones are fixed: ammo counts out of sync on dedicated servers (v1.0), and the on-screen count stuck at 0 after a reload (v1.0.4). **Update first.**
 - The server's default settings file has no ammo option, so a world setting is unlikely.
 - Base defenses use no ammo since v1.0. That is intended. The game also has a per-weapon "no bullet needed to reload" flag, so some special or mounted weapons may be free on purpose.
@@ -14,8 +16,10 @@ For a PC where unmodded Palworld does not use up ammo. Takes about 20 minutes. S
 ## Before you start
 
 1. Close Palworld on his laptop.
-2. Copy `%LOCALAPPDATA%\Pal\Saved\SaveGames` to a USB drive. **Keep this copy untouched.**
-3. Do not drop, repair or dismantle the affected gun. It is the evidence.
+2. Turn off Steam Cloud for Palworld on **both** laptops (Steam > Palworld > Properties > General).
+3. Copy `%LOCALAPPDATA%\Pal\Saved\SaveGames` to a USB drive. Open the copy and check that a world folder in it contains `Level.sav`, with the same size as the original. **Keep this copy untouched.**
+4. The steps below change his world a little. When finished, close the game and copy the USB version back if he wants it exactly as it was.
+5. Do not drop, repair or dismantle the affected gun. It is the evidence.
 
 ## Step 1: compare the two laptops (5 min)
 
@@ -66,7 +70,7 @@ On his laptop, create a **new world** and repeat step 2. Working there means the
 
 This is the strongest test, because the hardware matches.
 
-1. Close Palworld on both. Turn off Steam Cloud for Palworld on your laptop, and back up your own `SaveGames` folder too.
+1. Close Palworld on both, and back up your own `SaveGames` folder too.
 2. Copy the world folder (the long random name that contains `Level.sav`) from the USB copy into `%LOCALAPPDATA%\Pal\Saved\SaveGames\<your Steam ID>\`.
 3. Load it and repeat step 2.
 
@@ -75,7 +79,7 @@ This is the strongest test, because the hardware matches.
 | Bug appears on your laptop | It is in the save |
 | Bug does not appear | It is his installation. Verify game files in Steam and retest. |
 
-Delete only that copied folder when finished.
+Delete only that copied folder when finished, then turn Steam Cloud back on for both. If Steam reports a conflict, choose the local files.
 
 ## Step 6: if you play together
 

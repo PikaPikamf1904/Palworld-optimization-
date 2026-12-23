@@ -266,7 +266,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         args.function(args)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         print("\nStopped.", file=sys.stderr)
         return 130
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:

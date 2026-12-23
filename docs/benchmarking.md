@@ -32,11 +32,11 @@ An arm can be `vanilla`, `framework`, a profile, or a single setting from `.\pal
 
 ## Fair runs
 
-- Load the same save each time and do not save over it.
+- **Copy the `SaveGames` folder somewhere safe first.** The game autosaves, and a session loads the world many times. Use a world you do not mind changing, and restore your copy afterwards.
 - Use the same route: same start, path, mount and time of day.
 - Laptop: plugged in, same power mode, same surface. Wait two minutes between runs so it cools.
 - Close browsers, overlays and downloads.
-- Turn off V-Sync, frame generation and the FPS limit. The game's default limit is 120.
+- Turn off V-Sync, frame generation and every FPS limit, including one you normally play with. The game's default limit is 120.
 - The first run only warms the shader cache and is not counted. After a game or driver update, start again.
 
 Good scenarios: `travel` (fly one fixed 2-minute route), `small-base`, `large-base` (stand in one spot).

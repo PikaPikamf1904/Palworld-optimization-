@@ -20,7 +20,7 @@ Needs Python 3.9 or newer and nothing else. On Windows: `winget install Python.P
 Open a terminal in this folder. On SteamOS, use `./palkit.sh` in place of `.\palkit`.
 
 ```powershell
-.\palkit info                 show this PC and the game version
+.\palkit info                 show this PC and the Steam build number
 .\palkit list                 show profiles and what each setting costs visually
 .\palkit apply low-end        apply a profile (close Palworld first)
 .\palkit apply low-end --skip foliage-density
@@ -28,7 +28,7 @@ Open a terminal in this folder. On SteamOS, use `./palkit.sh` in place of `.\pal
 .\palkit remove               undo everything
 ```
 
-Only `Engine.ini` is changed. Saves and game files are never touched. A copy of the original is kept beside it as `Engine.ini.palkit-backup`.
+Only `Engine.ini` is changed. Saves and game files are never touched. `palkit remove` is the way to undo changes. As a spare, the file as it was before the last fresh `apply` is kept beside it as `Engine.ini.palkit-backup`.
 
 Do not use the UE4SS script on official servers: Pocketpair prohibits mods there and may ban accounts.
 
