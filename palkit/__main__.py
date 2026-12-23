@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import TESTED_GAME_VERSION, captures, profiles, recorder, report, system
+from . import TESTED_GAME_VERSION, ammo, captures, profiles, recorder, report, system
 
 
 def ini_path(args):
@@ -202,6 +202,19 @@ def cmd_server(args):
     print(json.dumps(captures.read_server(args.output), indent=2))
 
 
+def cmd_ammo_check(args):
+    path = Path(args.path)
+    if path.is_dir() and not (path / "before").is_dir():
+        found = ammo.inspect(path)
+        print(json.dumps(found["summary"], indent=2))
+        for problem in found["problems"]:
+            print(f"PROBLEM  {problem['item']}: {problem['text']}")
+        if not found["problems"]:
+            print("Every item record is intact.")
+        return
+    print(ammo.to_text(ammo.judge(path, args.shots)))
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="palkit", description="Palworld benchmark and settings kit")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -255,6 +268,9 @@ def build_parser():
     compare = add("compare", cmd_compare, "write a report for a scenario")
     compare.add_argument("folder", help="scenario name or results folder")
     compare.add_argument("--baseline", default="vanilla")
+    ammo_check = add("ammo-check", cmd_ammo_check, "judge the .zip made by Test-PalAmmo, or a COPY of a world folder")
+    ammo_check.add_argument("path")
+    ammo_check.add_argument("--shots", type=positive, default=10)
     server = add("server", cmd_server, "sample a dedicated server through its REST API")
     server.add_argument("--url", default="http://127.0.0.1:8212")
     server.add_argument("--seconds", type=positive, default=60)
