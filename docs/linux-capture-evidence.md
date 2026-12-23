@@ -1,15 +1,8 @@
 # Linux capture evidence
 
-This page says what the Linux capture path was tested against, what passed, and what failed.
+**Evidence label: Runtime.** What was tested: palkit's Linux path with real MangoHud output, under Xvfb (a virtual screen) with software Vulkan (lavapipe). The "game" is vkcube, a small Vulkan demo.
 
-**Evidence label: Runtime.** The checks ran on this machine, not on a real gaming PC.
-
-## What was tested
-
-- Linux only, with MangoHud. Not a Steam Machine, not SteamOS itself, not Proton, not Palworld.
-- Xvfb (a virtual screen with no monitor) and vkcube (a small Vulkan demo) as the game.
-- Software Vulkan (lavapipe, CPU rendering) because there is no GPU here. Temperature sensors read 0 here, so temperature data is not checked.
-- The exact launch line that `palkit steamos` prints, with vkcube in place of `%command%`.
+**Not covered:** Steam Machine, a real SteamOS session, Proton, Palworld, a real GPU, real temperature sensors (they read 0 here), and Windows.
 
 ## How to run it
 
@@ -17,62 +10,55 @@ This page says what the Linux capture path was tested against, what passed, and 
 tests/live/linux_capture.sh
 ```
 
-It needs `python3`, `Xvfb`, `xdotool`, `vkcube`, `mangohud` and the lavapipe driver. If one is missing it prints SKIPPED and exits with 77. It works in a temporary folder that is deleted on exit, so the repository is not changed. A passing run exits with 0.
+Needs `python3`, `Xvfb`, `xdotool`, `vkcube`, `mangohud` and the lavapipe driver. A missing tool gives SKIPPED and exit 77, which is not a pass. The script works in a temporary folder that it deletes, so the repository is not changed. Exit 0 means every check passed.
 
-## Last run
+## Results
 
-Final run of the script, one machine (Ubuntu 24.04, CPU-only Vulkan, 15.7 GB RAM):
-
-| Check | Result |
-|---|---|
-| Launch line matches the settings written to `mangohud.conf` | PASS |
-| Two arms (640x480 and 1280x720), two runs each, recorded and imported | PASS |
-| Four saved runs, one folder per run | PASS |
-| `palkit compare` writes a report that names both arms | PASS |
-| Left Shift + F2 tap starts and stops one log | PASS (one log, 3.2 s between taps) |
-| No log when nothing was recorded: `record` refuses with a clear message | PASS |
-| A folder with only a `_summary.csv` gives no log | PASS |
-| A folder path with spaces | PASS |
-| A HOME folder like `/home/deck`: palkit runs and writes nothing under HOME | PASS |
-| Old log that was never saved is not recorded again | **FAIL** (defect 1) |
-| `record --seconds 60` with a 4 s log warns or refuses | **FAIL** (defect 2) |
-| `record` on a log that is still being written is refused | **FAIL** (defect 3) |
-
-Result: 10 passed, 3 failed. The three failures are palkit defects. The script was not changed to hide them.
-
-## Measured numbers from that run
-
-These are one run on one machine with software rendering. They show that the capture and compare work. They are not Palworld numbers and not Steam Machine numbers.
-
-| Metric | Small (640x480), 2 runs | Large (1280x720), 2 runs |
+| Check | Run 1 (commit cf8b4b9) | Run 2 (commit 8dcc4c3) |
 |---|---|---|
-| Average FPS | 456.3 (437.3 to 475.4) | 252.1 |
-| 1% low FPS | 209.0 | 139.2 |
-| P95 frame time | 2.9 ms | 5.0 ms |
+| Launch line matches `mangohud.conf` | PASS | PASS |
+| Two arms (640x480, 1280x720), two runs each, recorded with `record --seconds 4` | PASS | PASS |
+| Four saved runs, one folder each | PASS | PASS |
+| `palkit compare` names both arms | PASS | PASS |
+| Left Shift + F2 tap starts and stops one log | PASS | PASS |
+| `record` with no log: clear refusal | PASS | PASS |
+| A folder with only a `_summary.csv` gives no log | PASS | PASS |
+| Folder path with spaces | PASS | PASS |
+| HOME like `/home/deck`: nothing written under HOME | **FAIL** (see below) | PASS |
+| Log older than a day is refused | PASS | PASS |
+| `record --seconds 60` on a 4 s log is refused | PASS | PASS |
+| Log still being written is refused | PASS | PASS |
+| `palkit session` completes on Linux (vkcube stands in for the game) | PASS | PASS |
+| **Total** | **13 passed, 1 failed** | **14 passed, 0 failed** |
 
-palkit says "not enough runs" for every comparison: it needs 4 runs per arm for a verdict. The stutter count varied from 0 to 15.6 per minute between runs, so it is noisy at this length.
+### The one failure (run 1)
 
-## palkit defects (reported, not fixed)
+The HOME check failed with "the log covers only 4 of 4 seconds". palkit's rule is that a log must cover at least 90% of `--seconds`, which is 3.6 s for 4 s. Six more 4 s logs were measured afterwards, three with a normal HOME and three with a fresh one: each covered 3.77 to 3.84 s of 4.0 s elapsed (94 to 96%). So the 90% rule leaves a margin of about 5%. Run 1's log covered roughly 3.5 to 3.6 s and was refused. This is a real edge of the rule, not a script error. It was not changed. Short logs can fail the rule on a normal run.
 
-Code is in `palkit/__main__.py` (`cmd_record`) and `palkit/recorder.py` (`newest_mangohud_log`). Nothing in `palkit/` was edited.
+### Numbers from run 2
 
-1. **Old unsaved log is saved as a new run.** On Linux, `palkit record` takes the newest log with no time limit, because `cmd_record` calls `newest_mangohud_log()` without a start time. The session path (`record_once`) passes a start time.
-   Reproduce: run `./palkit.sh steamos --autostart 1 --seconds 4`, run vkcube with the printed launch line for 8 s, do not record. Then run `./palkit.sh record linux-capture-test yesterday`. It prints `Saved ...` and exits 0 with no new play.
+One run on one machine, software rendering. These show that capture and compare work. They are not Palworld numbers.
 
-2. **`--seconds` is ignored on Linux.** `cmd_record` never reads `args.seconds` on Linux. The session path does check the length (at least 90% of the time), but the standalone `record` does not.
-   Reproduce: the same 4 s log, then `./palkit.sh record linux-capture-test short --seconds 60`. It saves a 4.0 s run and exits 0.
+| Metric | Small, 640x480 (2 runs) | Large, 1280x720 (2 runs) |
+|---|---|---|
+| Average FPS | 403.3 (379.4 to 427.2) | 213.4 |
+| 1% low FPS | 126.7 | 107.9 |
+| P95 frame time | 3.4 ms | 6.4 ms |
 
-3. **A log still being written is saved.** Nothing checks whether MangoHud has finished. The MangoHud summary file is written only at a normal end.
-   Reproduce: `./palkit.sh steamos --autostart 1 --seconds 30`, run vkcube for 40 s, and run `./palkit.sh record linux-capture-test live` at about 6 s. It saves a run covering 6.1 s of 30 s and exits 0.
+palkit says "needs 4 runs" for every verdict. Stutter counts varied from 15.8 to 31.2 per minute between runs, so they are noisy at this length.
 
-Suggested fixes, not done: pass the start time to the standalone `record`, check the run length against `--seconds` on Linux, and wait for the `_summary.csv` file before saving.
+### Session check
+
+`palkit session --arms vanilla --runs 1 --laps 1 --seconds 4 --no-check --no-backup` runs two launches (one warm-up, one counted), saves two runs with a report, and exits 0. The test replaces two things, both in the test script and not in palkit: the launch hook, which starts a stand-in, and the process check, which looks for a process named like the game. The stand-in is a symlink to vkcube with the game's process name. The stand-in starts MangoHud logging 8 s after launch, so each lap has begun before its log starts. The session used a temporary Engine.ini and no real saves.
+
+## What the record fixes changed, and what is left
+
+The three defects from the first run are fixed on the merged branch: record now refuses a log that is still being written, a log that covers too little of `--seconds`, and a log that is over a day old. Still open:
+
+- **A log up to a day old is still accepted** if nothing new was played. The limit is 24 hours, which is set in `check_mangohud_log`. A test with a log from 2020 is refused, but a log from earlier today is not checked against the run.
+- **The 90% coverage rule** can refuse a good short log (see the failure above).
 
 ## Notes on keys and timing
 
-- A short tap of Left Shift + F2 (0.15 s) worked. In early trials a hold of 0.6 s gave two logs of about 0.4 s each, so the script uses the short tap.
+- A short tap of Left Shift + F2 (0.15 s) worked. In early trials a 0.6 s hold gave two logs of about 0.4 s each, so the script taps.
 - vkcube failed with `demo_create_surface: Assertion failed` when started before Xvfb was ready. The script waits until `xdotool getdisplaygeometry` works.
-
-## Not covered
-
-- Real GPUs, real sensors, real SteamOS sessions, Steam Machine, Proton, and Palworld itself.
-- Windows (see `diagnostics/pc/README.md` for the Windows PC check).

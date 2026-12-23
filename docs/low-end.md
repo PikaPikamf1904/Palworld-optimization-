@@ -2,37 +2,50 @@
 
 For the Lenovo Yoga 7i with an Intel Core i7-1355U, Iris Xe graphics and 16 GB of memory.
 
-**Status:** nothing here has been measured on this laptop yet. Every target is a hypothesis until a benchmark on the Yoga 7i confirms it.
+**Status:** nothing has been measured on this laptop yet. Every target is a hypothesis until a benchmark on the Yoga 7i confirms it.
 
-**Labels:** *Static* = from a linked source or project file (see [low-end-sources.md](low-end-sources.md)). *Hypothesis* = expected, not measured. *Untested* = a suggestion with no evidence yet.
+**Labels:** *Static* = from a linked source or project file ([sources](low-end-sources.md)). *Runtime* = observed in this project's runs, with the build named. *Hypothesis* = expected, not measured. *Untested* = a suggestion with no evidence yet.
 
-**What to expect:** Intel lists 96 execution units for this chip's Iris Xe graphics (Static, S1). Integrated graphics share the 16 GB with the CPU (Static, a definition). The GPU is probably the limit, so resolution and graphics settings should matter most (Hypothesis). Do not plan on 60 FPS. A steady 30 is a first target (Untested).
+**What to expect:** Intel lists 96 execution units for this chip's Iris Xe graphics (Static, S1). Integrated graphics share the 16 GB with the CPU. The GPU is probably the limit, so resolution and graphics settings should matter most (Hypothesis). Do not plan on 60 FPS. A steady 30 is a first target (Untested).
+
+## Run these first
+
+1. Double-click `diagnostics\pc\Check-PalPC.cmd` and read the report.
+2. Double-click `Start-Here.cmd` and use the menu.
+3. Test these by hand, one at a time, before the low-end profile. Each one is a `manual-` arm, so palkit asks you to switch it:
+   - DirectX 12, as `vanilla,manual-dx12` (Untested here).
+   - FSR on or off, as `vanilla,manual-fsr` (see part 2).
+   - 1280x800 (see part 2).
 
 ## 1. Genuine runtime optimizations
 
-These change how the game does its work and are meant to lose no visible detail. None is measured on this laptop yet.
+These change how the game does its work and should lose no visible detail. None is measured on this laptop yet.
 
-- `stream-actor-budget` and `stream-priority-time` (the `vanilla-plus` profile) spread world loading over more frames, for smaller hitches (Hypothesis; settings in `config/settings.json`, S7).
-- Measure them with the same in-game settings in every run:
+- `stream-actor-budget` and `stream-priority-time` (the `vanilla-plus` profile) spread world loading over more frames (Hypothesis; `config/settings.json`, S7).
+- Measure the profile with the same in-game settings in every run. Palkit runs five launches per arm by default, with two 60 s recordings in each:
 
   ```powershell
-  .\palkit session travel --arms vanilla,vanilla-plus,low-end --runs 5
+  .\palkit session travel --arms vanilla,vanilla-plus,low-end
   ```
 
   The real gain is untested here.
+- Steam lists a second launch option, "Palworld (DirectX 12)". It is a choice to test, not a setting (Untested; reported, not checked here, S9).
+- The Windows server build uses TSR anti-aliasing (`r.AntiAliasingMethod=4`) at 50% screen percentage (`r.ScreenPercentage=50`). The game may already draw at half resolution and upscale. The client can differ (Runtime, server build, S8).
 
 ## 2. Optional graphics compromises
 
 These trade visual quality for speed. Each one is your choice.
 
+- **FSR:** the server build has `FSRMode=Off` by default (Runtime, server build, S8). Its allowed values are not known, so test it in the graphics menu (Untested).
 - **Resolution:** try 1280x800 or 1280x720. Set every graphics option to Low first (Untested; the PC check suggests 1280 x 800).
-- **Upscaling:** check the Graphics menu on your build. Game guides say DLSS needs an NVIDIA card, so it does not apply to Iris Xe (Static, S5). The guides list TSR as an anti-aliasing option and disagree about FSR (Static, S5, secondary sources). Use whichever your build offers, and test it (Untested).
+- **Upscaling:** DLSS needs an NVIDIA card, so it does not apply here (Static, S5). TSR is the anti-aliasing setting the server build uses (Runtime, S8).
 - **Frame cap:** cap at 30 for play. Turn the cap off for benchmarks, or it hides any gain (Untested for feel; the benchmark rule is project policy).
-- **Frame generation:** leave it off. AMD does not recommend it when the base frame rate is below 60, and says a base below 30 should be avoided (Static, S4).
+- **Frame generation:** leave FSR frame generation off. AMD does not recommend it below a base of 60 FPS, and says a base below 30 should be avoided (Static, S4). The PC check flags it when on.
+- **Lumen:** both Lumen settings were already off in the Windows server build (Runtime, server build, S8). Nothing to change there.
 
 ### What each setting costs
 
-Visual cost and risk come from `config/settings.json` (Static, S7). None of these costs has been measured in Palworld (Hypothesis).
+Visual cost and risk come from `config/settings.json` (Static, S7). None has been measured in Palworld (Hypothesis).
 
 | Setting | What you lose | Risk |
 |---|---|---|
@@ -61,18 +74,21 @@ Leave any of these out with `--skip`, for example `.\palkit apply low-end --skip
 
 Change these by hand, one at a time. The project does not change Windows, driver or power settings.
 
-- **Power:** plug in and use performance mode. On battery, use power saving (Static, S3). On Lenovo laptops, Fn+Q cycles the modes, and Lenovo Vantage, Lenovo Smart Engine or Lenovo PC Manager can switch them too (Static, S3). Lenovo's guide covers the "Yoga 7 series" and does not name this model, so check your own user guide.
-- **Driver:** install Intel's graphics driver for 11th to 14th Gen processors from Intel's download page. The package on that page is 32.0.101.7095 (Static, S2). Lenovo may ship its own driver. Compare dates before you install (Untested).
-- **Memory:** `.\palkit info` lists `ram_modules` on Windows (Static, S7). One module likely means single-channel memory, and Intel says the Iris Xe name needs dual-channel (128-bit) memory (Static, S1). Whether that changes speed here is untested.
+- **Power:** plug in and use performance mode. On battery, use power saving (Static, S3). Fn+Q cycles the modes on Lenovo laptops, and Lenovo Vantage, Smart Engine or PC Manager can switch them too (Static, S3). Lenovo's guide covers the "Yoga 7 series", so check your own user guide for this model.
+- **Driver:** install Intel's graphics driver for 11th to 14th Gen processors from Intel's download page. The package there is 32.0.101.7095 (Static, S2). Lenovo may ship its own driver, so compare dates first (Untested).
+- **Memory:** `.\palkit info` lists `ram_modules` on Windows (Static, S7). One module likely means single-channel memory, and Intel says the Iris Xe name needs dual-channel memory (Static, S1). Whether that changes speed here is untested.
 - **Background programs:** close browsers and launchers. Memory is shared, so free RAM also helps graphics (Untested).
 
 ## 4. Unverified experimental candidates
 
-Not in any profile. Test one at a time on this laptop, after parts 2 and 3 are measured.
+None is in a profile. Test one at a time, after parts 2 and 3 are measured.
 
+- `tsr-quality`: cheaper TSR, which may shimmer on thin moving detail. The in-game quality may already do this (Hypothesis; S7).
+- `grass-distance`: grass ends closer to you. Targets are easier to see at range, so avoid it in PvP (Hypothesis; S7).
+- `cloud-samples`: fewer cloud samples, so clouds look grainier near the horizon. The game may ignore it (Hypothesis; S7).
 - `gc-interval`: runs memory cleanup less often. It uses more RAM between cleanups, so do not try it on 16 GB before testing (Hypothesis; S7).
-- `texture-pool`: caps texture memory. The settings file says a v1.0.5 texture fix could return with it (Untested; that version claim has no link here; S7).
-- `volumetric-clouds`: a large visual change, so no profile includes it (Hypothesis; S7).
+- `texture-pool`: caps texture memory. The settings file says a v1.0.5 texture fix could return with it (Untested; S7).
+- `volumetric-clouds`: a large visual change (Hypothesis; S7).
 - A base with fewer working Pals and fewer placed objects should lower CPU load. That is a play choice, not a setting (Untested).
 
 ### Which limit is it?
@@ -81,7 +97,7 @@ A standard way to read a report, not checked on this laptop (Hypothesis). The 1.
 
 | Report shows | Limit | Try first |
 |---|---|---|
-| GPU use near 100% | GPU | Resolution, upscaling, `low-end` |
+| GPU use near 100% | GPU | Resolution, FSR, `low-end` |
 | GPU use well below 100% | CPU | Base size, `vanilla-plus` |
 | Free RAM under about 1.5 GB | Memory | Close programs, then `texture-pool` |
 | CPU speed falling between runs | Heat | Power mode, cooling, frame cap |
