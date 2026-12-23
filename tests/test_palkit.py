@@ -152,6 +152,16 @@ class CaptureTest(Temp):
         with self.assertRaises(captures.CaptureError):
             captures.read_frames(self.write("x.csv", "a,b\n1,2\n"))
 
+    def test_broken_csv_is_explained(self):
+        """An unclosed quote before a long tail, and zero bytes (refused by Python 3.9 and 3.10 only)."""
+        good = presentmon_csv([20.0] * 5)
+        with self.assertRaisesRegex(captures.CaptureError, "is damaged"):
+            captures.read_frames(self.write("q.csv", good + '"' + "x" * 200_000))
+        try:
+            self.assertEqual(len(captures.read_frames(self.write("z.csv", good + "\0" * 4096))["frames"]), 5)
+        except captures.CaptureError as error:
+            self.assertIn("is damaged", str(error))
+
     def test_counters_sum_instances(self):
         text = ('"(PDH-CSV 4.0)","\\\\PC\\Processor Information(_Total)\\% Processor Utility",'
                 '"\\\\PC\\GPU Process Memory(pid_1_a)\\Shared Usage","\\\\PC\\GPU Process Memory(pid_1_b)\\Shared Usage"\n'

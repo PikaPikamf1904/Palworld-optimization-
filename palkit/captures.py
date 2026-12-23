@@ -28,7 +28,10 @@ def _number(text):
 
 def _rows(path):
     with open(path, newline="", encoding="utf-8-sig", errors="replace") as handle:
-        yield from csv.reader(handle)
+        try:
+            yield from csv.reader(handle)
+        except csv.Error as error:  # For example zero bytes after a power cut, which Python 3.9 and 3.10 refuse.
+            raise CaptureError(f"{Path(path).name} is damaged ({error}). Record that run again") from error
 
 
 def read_frames(path):
