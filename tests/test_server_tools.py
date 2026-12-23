@@ -19,6 +19,7 @@ if LINUX:
     import mem
     import palsrv
     import sampler
+    import synthetic
 
 SETTINGS = ("[/Script/Pal.PalGameWorldSettings]\nOptionSettings=(ExpRate=1.000000,ServerName=\"A, b\","
             "AdminPassword=\"\",RESTAPIEnabled=False,RESTAPIPort=8212,CrossplayPlatforms=(Steam,Xbox),BaseCampWorkerMaxNum=15)\n")
@@ -149,6 +150,13 @@ class Plans(unittest.TestCase):
         spec = bench.merged(self.load(self.PLAN), "other")
         self.assertEqual(spec["cvars"], {"a": "1", "b": "2"})
         self.assertEqual(spec["args"], ["-a", "-b"])
+
+    def test_world_paths_come_from_the_environment_so_plans_hold_no_local_paths(self):
+        plan = self.load({**self.PLAN, "world": {"level": "${PALWORLDS_TEST}/Level.sav"}})
+        with mock.patch.dict(os.environ, {"PALWORLDS_TEST": "/data"}):
+            self.assertEqual(bench.merged(plan, "baseline")["world"]["level"], "/data/Level.sav")
+        with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(ValueError):
+            bench.merged(plan, "baseline")
 
     def test_typos_and_unsafe_names_are_errors(self):
         for arms in ({"baseline": {"cvar": {}}}, {"../x": {}}, {}):
@@ -288,6 +296,23 @@ class MemoryReading(unittest.TestCase):
         found = [(0x30, 709, 60.0), (0x20, 709, 60.0), (0x10, 1136, 60.0)]
         with mock.patch.object(mem, "frame_counter_candidates", return_value=found):
             self.assertEqual(mem.find_frame_counter(None), 0x20)
+
+
+@unittest.skipUnless(LINUX, "the server harness is Linux only")
+class SyntheticChanges(unittest.TestCase):
+    """Refusals happen before the process is opened: pid -1 would fail differently."""
+
+    def refused(self, build, names):
+        with mock.patch.object(synthetic, "build_id", return_value=build):
+            with self.assertRaises(RuntimeError):
+                synthetic.apply(-1, "unused", names)
+
+    def test_unknown_server_build_is_left_alone(self):
+        self.refused("0000", ["spawn-base-workers"])
+        self.refused("0000", ["no-far-mountain-sources"])
+
+    def test_unknown_change_is_refused(self):
+        self.refused(next(iter(synthetic.PATCHES)), ["no-such-change"])
 
 
 if __name__ == "__main__":

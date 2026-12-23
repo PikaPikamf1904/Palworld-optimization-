@@ -3,6 +3,7 @@
 
     sudo python3 bench.py run     --plan plan.json --arm baseline --out results/one
     sudo python3 bench.py compare --plan plan.json --runs 5 --out results/ab
+    sudo python3 bench.py soak    --plan plan.json --arm baseline --minutes 45 --out results/long
     python3 bench.py report results/ab
 
 Root is only needed to start the server as its own user and to read its memory.
@@ -10,6 +11,7 @@ See docs/server-performance.md.
 """
 
 import argparse
+import contextlib
 import csv
 import json
 import os
@@ -129,26 +131,22 @@ def verify_world(wanted, live):
     return wrong
 
 
-def one_run(plan, name, out, options):
-    """Make a fresh copy, start it, verify, warm up, sample, stop, delete the copy."""
-    spec = merged(plan, name)
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=False)
+@contextlib.contextmanager
+def launched(plan, name, out, options, record):
+    """A fresh copy, started, verified and warmed up. Always stopped and deleted afterwards."""
+    spec = record["settings"] = merged(plan, name)
     world = spec["world"] or {}
-    work = Path(plan["work"])
-    dest = work / f"run-{os.getpid()}-{int(time.time() * 1000)}"
+    dest = Path(plan["work"]) / f"run-{os.getpid()}-{int(time.time() * 1000)}"
     user = plan.get("user")
     root = palsrv.make_server(plan["pristine"], dest, level=world.get("level"),
                               players=world.get("players", []), owner=user)
-    record = {"arm": name, "settings": spec, "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
-              "warmup_s": options.warmup, "seconds": options.seconds, "ok": False}
-    server = None
+    server = process = None
     try:
         server = palsrv.Server(root, rest_port=plan.get("rest_port", 8214), game_port=plan.get("game_port", 8231),
                                args=spec["args"], user=user, cpus=set(plan.get("cpus", [])) or None,
                                cvars=spec["cvars"], world=spec["world_settings"], sections=spec["sections"],
                                env=spec["env"], keep_telemetry=plan.get("keep_telemetry", False),
-                               log=out / "server.log")
+                               log=Path(out) / "server.log")
         record["startup_s"] = server.wait_ready(plan.get("ready_timeout", 120))
         process = mem.Process(server.pid)
         time.sleep(min(SETTLE_S, options.warmup))
@@ -167,35 +165,92 @@ def one_run(plan, name, out, options):
         record["census"] = None if options.no_census else mem.census(process)
         if "spawn-base-workers" in spec["synthetic"] and record["census"] and not record["census"]["pal_characters"]:
             raise RuntimeError("synthetic patch applied but no Pals spawned; is there a base with workers?")
-        address = mem.find_frame_counter(process)
-        events = []
-        if options.save:
-            events.append((options.seconds, "save", lambda: server.rest("save", post=True, timeout=60)))
-            events.append((options.seconds + options.after_save, "end", lambda: None))
-        ticks, slow, done = sampler.sample(process, address, options.seconds, server.rest, events=events)
-        steady = [t for t in ticks if t[0] <= options.seconds]
-        metrics = sampler.summarize(steady, [r for r in slow if r["t"] <= options.seconds + 0.5])
-        metrics["startup_s"] = record["startup_s"]
-        for event in done:
-            if event["name"] == "save":
-                window = [t[1] / t[3] for t in ticks if event["start"] - 0.1 <= t[0] <= event["start"] + event["seconds"] + 1]
-                metrics["save_stall_ms"] = max(window) if window else None
-                metrics["save_reply_s"] = event["seconds"]
-                record["save_ok"] = event["ok"]
-        record["metrics"] = metrics
-        record["spikes"] = sampler.spikes(steady)[:200]
-        record["ok"] = True
-        process.close()
-        write_csv(out / "ticks.csv", ["t_s", "interval_ms", "game_cpu_ms", "frames", "purge"],
-                  [[round(v, 4) for v in t] for t in ticks])
-        keys = ["t", "cpu_s", "rss_kb", "fps", "frame_ms", "uptime"]
-        write_csv(out / "samples.csv", keys, [[row.get(k, "") for k in keys] for row in slow])
-    except Exception as error:
-        record["error"] = f"{type(error).__name__}: {error}"
+        yield server, process
     finally:
+        if process:
+            process.close()
         if server:
             record["clean_exit"] = server.stop()
         palsrv.destroy(root)
+
+
+def _new_record(name, options):
+    return {"arm": name, "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "warmup_s": options.warmup, "ok": False}
+
+
+def one_run(plan, name, out, options):
+    """Make a fresh copy, start it, verify, warm up, sample, stop, delete the copy."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=False)
+    record = _new_record(name, options)
+    record["seconds"] = options.seconds
+    try:
+        with launched(plan, name, out, options, record) as (server, process):
+            address = mem.find_frame_counter(process)
+            events = []
+            if options.save:
+                events.append((options.seconds, "save", lambda: server.rest("save", post=True, timeout=60)))
+                events.append((options.seconds + options.after_save, "end", lambda: None))
+            ticks, slow, done = sampler.sample(process, address, options.seconds, server.rest, events=events)
+            steady = [t for t in ticks if t[0] <= options.seconds]
+            metrics = sampler.summarize(steady, [r for r in slow if r["t"] <= options.seconds + 0.5])
+            metrics["startup_s"] = record["startup_s"]
+            for event in done:
+                if event["name"] == "save":
+                    # Request to reply only: later ticks would pick up unrelated periodic work.
+                    window = [t[1] / t[3] for t in ticks
+                              if event["start"] - 0.05 <= t[0] <= event["start"] + event["seconds"] + 0.05]
+                    metrics["save_stall_ms"] = max(window) if window else None
+                    metrics["save_reply_s"] = event["seconds"]
+                    record["save_ok"] = event["ok"]
+            record["metrics"] = metrics
+            record["spikes"] = sampler.spikes(steady)[:200]
+            record["ok"] = True
+            write_csv(out / "ticks.csv", ["t_s", "interval_ms", "game_cpu_ms", "frames", "purge"],
+                      [[round(v, 4) for v in t] for t in ticks])
+            keys = ["t", "cpu_s", "rss_kb", "fps", "frame_ms", "uptime"]
+            write_csv(out / "samples.csv", keys, [[row.get(k, "") for k in keys] for row in slow])
+    except Exception as error:
+        record["error"] = f"{type(error).__name__}: {error}"
+    finally:
+        (out / "run.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return record
+
+
+SOAK_KEYS = ["minute", "tick_hz", "interval_p50_ms", "interval_p99_ms", "interval_max_ms", "cpu_ms_per_tick",
+             "cpu_pct_of_core", "rss_mb", "gc_per_min", "gc_tick_ms", "over_50ms_per_min", "object_slots",
+             "objects", "pal_characters"]
+
+
+def soak(plan, name, out, options):
+    """One long run, summarised in one-minute rows that are written as they happen."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=False)
+    record = _new_record(name, options)
+    rows = record["rows"] = []
+    try:
+        with launched(plan, name, out, options, record) as (server, process):
+            address = mem.find_frame_counter(process)
+            objects = mem.Objects(process)
+            began = time.monotonic()
+            with open(out / "soak.csv", "w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, SOAK_KEYS, lineterminator="\n")
+                writer.writeheader()
+                while time.monotonic() - began < options.minutes * 60:
+                    ticks, slow, _ = sampler.sample(process, address, 60, server.rest)
+                    row = sampler.summarize(ticks, slow)
+                    row["minute"] = round((time.monotonic() - began) / 60, 2)
+                    row["object_slots"] = objects.count()
+                    if len(rows) % 5 == 0:
+                        count = mem.census(process)
+                        row.update(objects=count["objects"], pal_characters=count["pal_characters"])
+                    rows.append({k: round(row[k], 3) for k in SOAK_KEYS if k in row})
+                    writer.writerow(rows[-1])
+                    handle.flush()
+        record["ok"] = True
+    except Exception as error:
+        record["error"] = f"{type(error).__name__}: {error}"
+    finally:
         (out / "run.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     return record
 
@@ -272,7 +327,7 @@ def report(folder, baseline):
 def parse(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("run", "compare"):
+    for command in ("run", "compare", "soak"):
         sub = commands.add_parser(command)
         sub.add_argument("--plan", required=True)
         sub.add_argument("--out", required=True)
@@ -281,7 +336,10 @@ def parse(argv):
         sub.add_argument("--save", action="store_true", help="time one save after the sample window")
         sub.add_argument("--after-save", type=float, default=8)
         sub.add_argument("--no-census", action="store_true", help="skip counting live objects before sampling")
-        if command == "run":
+        if command == "soak":
+            sub.add_argument("--arm", required=True)
+            sub.add_argument("--minutes", type=float, default=45)
+        elif command == "run":
             sub.add_argument("--arm", required=True)
         else:
             sub.add_argument("--arms", help="comma separated; default: all arms in the plan")
@@ -308,6 +366,10 @@ def main(argv=None):
         print(report(args.out, args.baseline))
         return 0
     plan = load_plan(args.plan)
+    if args.command == "soak":
+        record = soak(plan, args.arm, args.out, args)
+        print(json.dumps({"ok": record["ok"], "error": record.get("error"), "rows": len(record["rows"])}))
+        return 0 if record["ok"] else 1
     if args.command == "run":
         record = one_run(plan, args.arm, args.out, args)
         print(json.dumps(record.get("metrics", record.get("error")), indent=2))

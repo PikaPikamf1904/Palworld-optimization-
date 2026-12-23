@@ -1,0 +1,19 @@
+{
+  "pristine": "/home/pal/A",
+  "work": "/home/pal",
+  "user": "pal",
+  "cpus": [2, 3],
+  "ready_timeout": 150,
+  "args": ["-enable-gamedata-api"],
+  "synthetic": ["spawn-base-workers"],
+  "world": {"level": "${PALWORLDS}/v0.3.2/Level-1.sav", "players": []},
+  "arms": {
+    "baseline": {"description": "shipped settings, heavy world"},
+    "empty": {"description": "new world, nothing changed (a workload, not a candidate)", "world": null, "synthetic": []},
+    "mimalloc": {"args": ["-mimalloc"]},
+    "gc-every-120s": {"cvars": {"gc.TimeBetweenPurgingPendingKillObjects": "120"}},
+    "wp-result-reuse": {"cvars": {"wp.Runtime.AsyncWorldPartitionSpatialHashStreamingResultMaxFrameAge": "30"}},
+    "tickrate-30": {"description": "trade-off: fewer server ticks per second",
+                    "sections": {"/Script/OnlineSubsystemUtils.IpNetDriver": {"NetServerMaxTickRate": "30"}}}
+  }
+}
