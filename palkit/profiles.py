@@ -24,6 +24,11 @@ class ProfileError(ValueError):
     """A profile or setting is invalid or cannot be applied."""
 
 
+def by_hand(arm):
+    """True for arms that write no settings: the plain game, UE4SS, and anything the user switches."""
+    return arm in ("vanilla", "framework") or arm.startswith("manual-")
+
+
 def load_config(path=CONFIG):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     seen = set()
@@ -41,7 +46,7 @@ def load_config(path=CONFIG):
         unknown = set(profile["settings"]) - ids
         if unknown:
             raise ProfileError(f"profile {name} uses unknown settings: {sorted(unknown)}")
-        if name in ids or name in ("vanilla", "framework"):
+        if name in ids or by_hand(name):
             raise ProfileError(f"profile name {name} is reserved")
     return data
 

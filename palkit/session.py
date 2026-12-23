@@ -11,7 +11,6 @@ from pathlib import Path
 from . import backup, captures, profiles, recorder, system, ui
 
 STATE = "session.json"
-PLAIN = ("vanilla", "framework")
 LAUNCH_WAIT = 300
 MAX_FAILURES = 3
 
@@ -55,7 +54,7 @@ class Session:
         if "vanilla" not in arms or len(set(arms)) != len(arms):
             raise SessionError("--arms must include vanilla and have no repeats")
         for arm in arms:
-            if arm not in PLAIN:
+            if not profiles.by_hand(arm):
                 profiles.resolve(config, arm)
         folder = recorder.RESULTS / scenario
         recorder.check_names(scenario, *arms)
@@ -148,11 +147,15 @@ def _run_step(session, step, number, launch_game, key):
         ui.say("Quit Palworld now (title screen, then exit). This continues by itself.")
         wait_for_game(False)
     profiles.remove(ini)
-    if arm not in PLAIN:
+    if not profiles.by_hand(arm):
         profiles.apply(ini, profiles.resolve(profiles.load_config(), arm))
     ui.say(f"\n[{number}/{len(plan['steps'])}] {arm}{' (warm-up, not counted)' if step['warmup'] else ''}")
     if "framework" in plan["arms"]:
         input("Mod framework must be " + ("INSTALLED" if arm == "framework" else "REMOVED") + ". Then press Enter.")
+    switched = [name[7:] for name in plan["arms"] if name.startswith("manual-")]
+    if switched:
+        wanted = f"WITH '{arm[7:]}'" if arm.startswith("manual-") else "as you normally play, WITHOUT " + ", ".join(switched)
+        input(f"This launch must run {wanted}. Set it now, or in the game's menu. Then press Enter.")
     started = time.time()
     if not (launch_game and system.launch_game()):
         ui.say("Start Palworld now.")

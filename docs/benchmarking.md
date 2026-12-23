@@ -35,6 +35,9 @@ An arm can be `vanilla`, `framework`, a profile, or a single setting from `.\pal
 | B. What does UE4SS cost by itself? | `vanilla,framework` (you add and remove UE4SS when told) |
 | C. What does one setting do? | `vanilla,stream-actor-budget` |
 | D. What does the whole profile do? | `vanilla,low-end` |
+| E. What does something I switch by hand do? | `vanilla,manual-fsr`, `vanilla,manual-dx12` or any other name after `manual-` |
+
+For E the kit tells you before each launch which way to set it. Useful examples: FSR or resolution in the graphics menu, and Steam's launch choice "Palworld (DirectX 12)".
 
 Useful options: `--runs 4` (the minimum for a verdict), `--key F10`, `--no-launch` (start the game yourself).
 
@@ -85,7 +88,7 @@ If GPU use is near 100%, the graphics card is the limit and CPU settings will no
 
 The released game hides its console, so this needs UE4SS. Do it once per game version, not during benchmarks.
 
-**Already checked on 23 December 2026:** the Windows v1.1.1 dedicated server ran under Wine with UE4SS 3.0.1 and the probe. All 20 `low-end` settings, which include both `vanilla-plus` settings, read back as wanted. Before that, 18 of them had other values, so those settings exist and the file really changes them. The two Lumen settings were already 0. The game client itself is untested, and its graphics menu could still override something.
+**Already checked on 23 December 2026:** the Windows v1.1.1 dedicated server ran under Wine with UE4SS 3.0.1 and the probe. All 26 settings in `config/settings.json` read back as wanted. Before that, 24 of them had other values, so those settings exist and the file really changes them. The two Lumen settings were already 0. The game client itself is untested, and its graphics menu could still override something.
 
 1. Install UE4SS for Palworld and copy `mod/PalkitProbe` into its `Mods` folder.
 2. Apply a profile, load a world, wait a minute, and close the game.

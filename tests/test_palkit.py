@@ -364,6 +364,15 @@ class ReportTest(Temp):
             self.run_files("vanilla", i, 30 + i)
         self.assertIn("got slower", " ".join(report.compare(self.dir / "route")["warnings"]))
 
+    def test_menu_changes_are_allowed_only_between_hand_switched_arms(self):
+        for arm, mode in (("vanilla", "Off"), ("manual-fsr", "Quality")):
+            for i in range(2):
+                self.run_files(arm, i, 30)
+                self.change_meta(arm, i, system={"game_settings": {"FSRMode": mode}})
+        self.assertNotIn("In-game", " ".join(report.compare(self.dir / "route")["warnings"]))
+        self.change_meta("vanilla", 1, system={"game_settings": {"FSRMode": "Balanced"}})
+        self.assertIn("In-game", " ".join(report.compare(self.dir / "route")["warnings"]))
+
     def test_no_baseline(self):
         self.run_files("low-end", 1, 30)
         with self.assertRaises(ValueError):
@@ -466,6 +475,16 @@ class SessionTest(Temp):
             self.assertEqual(applied > 0, arm == "low-end")
         self.assertEqual(pc.ini.read_text().strip(), "[A]\nx=1")
         self.assertEqual({a: e["runs"] for a, e in self.report()["arms"].items()}, {"vanilla": 2, "low-end": 2})
+
+    def test_hand_switched_arms_say_what_to_set(self):
+        with mock.patch("builtins.input", return_value="") as ask:
+            pc, code = self.play(arms="vanilla,manual-fsr")
+        self.assertEqual(code, 0, pc.error)
+        self.assertTrue(all(applied == 0 for *_, applied in pc.recorded))
+        asked = [call.args[0] for call in ask.call_args_list]
+        self.assertEqual(len(asked), 5)
+        self.assertEqual(sum("WITH 'fsr'" in text for text in asked), 2)
+        self.assertNotIn("not applied", " ".join(self.report()["warnings"]))
 
     def test_bad_lap_is_repeated(self):
         pc, code = self.play(script=[None, "bad", None])
@@ -619,6 +638,13 @@ class CheckTest(Temp):
             self.assertEqual(got[name][0], checks.WARN, name)
             self.assertIn(part, got[name][1])
         self.assertEqual(got["Settings file"][0], checks.OK)
+
+    def test_frame_generation_is_noticed(self):
+        defaults = {"DLSSFrameGenerationMode": "Auto", "FSRFrameGenerationMode": "Off"}
+        self.assertIsNone(checks.frame_generation(defaults, "Intel Iris Xe"))
+        self.assertIsNone(checks.frame_generation({}, "NVIDIA RTX 4070"))
+        self.assertIn("DLSS", checks.frame_generation(defaults, "NVIDIA RTX 4070"))
+        self.assertIn("FSR", checks.frame_generation({"FSRFrameGenerationMode": "On"}, "Intel Iris Xe"))
 
     def test_crash_report_has_no_paths(self):
         config = self.dir / "Saved" / "Config" / "Windows"

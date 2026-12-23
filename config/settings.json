@@ -272,6 +272,36 @@
       "visual_cost": "Textures may stay blurry, sometimes badly.",
       "risk": "v1.0.5 fixed a low-resolution texture bug, so this could bring back the symptom. Not in any profile.",
       "evidence": "hypothesis"
+    },
+    {
+      "id": "tsr-quality",
+      "cvar": "r.TSR.History.UpdateQuality",
+      "value": 1,
+      "server_value": 3,
+      "goal": "Cheaper TSR upscaling, which runs at full screen resolution and can weigh on integrated graphics.",
+      "visual_cost": "More shimmer on thin moving detail. Only matters while TSR is the chosen anti-aliasing.",
+      "risk": "The in-game anti-aliasing quality may already do this. Not in any profile.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "grass-distance",
+      "cvar": "grass.CullDistanceScale",
+      "value": 0.6,
+      "server_value": 1.0,
+      "goal": "Stop drawing grass sooner.",
+      "visual_cost": "Grass ends closer to you.",
+      "risk": "Shorter grass range can make targets easier to see; avoid in PvP. Not in any profile.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "cloud-samples",
+      "cvar": "r.VolumetricCloud.ViewRaySampleMaxCount",
+      "value": 192,
+      "server_value": 768,
+      "goal": "Cheaper clouds without removing them.",
+      "visual_cost": "Clouds look grainier, mostly near the horizon.",
+      "risk": "The game may not use this limit. Not in any profile.",
+      "evidence": "hypothesis"
     }
   ]
 }

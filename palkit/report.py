@@ -4,7 +4,7 @@ import json
 import statistics
 from pathlib import Path
 
-from . import captures, stats
+from . import captures, profiles, stats
 
 RESOURCES = {
     "cpu_pct": ("CPU use", "%"), "gpu_pct": ("GPU use", "%"), "gpu_busy_pct": ("GPU busy per frame", "%"),
@@ -81,15 +81,17 @@ def check_validity(arms):
     warnings = []
     runs = [run for group in arms.values() for run in group]
 
-    def differs(label, getter):
-        values = {json.dumps(getter(run), sort_keys=True) for run in runs}
-        if len(values) > 1:
+    def differs(label, getter, groups=(runs,)):
+        if any(len({json.dumps(getter(run), sort_keys=True) for run in group}) > 1 for group in groups):
             warnings.append(f"{label} differs between runs.")
 
     differs("Game build", lambda r: r["meta"]["system"].get("game_build_id"))
     differs("Hardware, driver or power plan", lambda r: r["meta"]["system"].get("hardware"))
     differs("Proton version", lambda r: r["meta"]["system"].get("proton"))
-    differs("In-game graphics settings", lambda r: r["meta"]["system"].get("game_settings"))
+    # An arm switched by hand may change them on purpose, but never within one arm.
+    by_hand = any(arm.startswith("manual-") for arm in arms)
+    differs("In-game graphics settings", lambda r: r["meta"]["system"].get("game_settings"),
+            arms.values() if by_hand else (runs,))
     if len({run["laps"] for run in runs}) > 1:
         warnings.append("Some launches have fewer laps than others.")
     if slowed_down(arms):
@@ -97,7 +99,7 @@ def check_validity(arms):
     typical = statistics.median(run["metrics"]["seconds"] for run in runs)
     baseline_ini = {r["meta"]["system"].get("engine_ini_sha") for r in arms.get("vanilla", [])} - {None}
     for arm, group in arms.items():
-        if arm not in ("vanilla", "framework") and baseline_ini & {
+        if not profiles.by_hand(arm) and baseline_ini & {
                 r["meta"]["system"].get("engine_ini_sha") for r in group}:
             warnings.append(f"'{arm}' has the same Engine.ini as vanilla, so its settings were probably not applied.")
         if len({r["meta"]["system"].get("engine_ini_sha") for r in group}) > 1:
