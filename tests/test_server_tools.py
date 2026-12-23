@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import shutil
 import struct
 import sys
 import tempfile
@@ -20,6 +22,7 @@ if LINUX:
     import palsrv
     import sampler
     import synthetic
+    import gcprobe
 
 SETTINGS = ("[/Script/Pal.PalGameWorldSettings]\nOptionSettings=(ExpRate=1.000000,ServerName=\"A, b\","
             "AdminPassword=\"\",RESTAPIEnabled=False,RESTAPIPort=8212,CrossplayPlatforms=(Steam,Xbox),BaseCampWorkerMaxNum=15)\n")
@@ -301,6 +304,15 @@ class MemoryReading(unittest.TestCase):
         process = FakeProcess(0x1000, {0x1000: struct.pack("<QQ", 5, 0x40000), 0x40000: block})
         self.assertEqual(mem.find_name_pool(process), 0x1008)
 
+    def test_an_object_freed_while_being_read_is_left_out(self):
+        items = struct.pack("<Q16x", 0x4000) + struct.pack("<Q16x", 0x5000)
+        process = FakeProcess(0x1000, {0x1000: struct.pack("<Q12xi", 0x2000, 2), 0x2000: struct.pack("<Q", 0x3000),
+                                       0x3000: items, 0x4000: bytes(32),  # freed: its class pointer reads as zero
+                                       0x5000: struct.pack("<16xQ8x", 0x6000)})
+        objects = mem.Objects.__new__(mem.Objects)
+        objects.p, objects.array, objects._class_cache = process, 0x1000, {0x6000: ("Actor",)}
+        self.assertEqual(list(objects), [(0x5000, ("Actor",))])
+
     def test_frame_counter_is_the_value_most_candidates_agree_on(self):
         found = [(0x30, 709, 60.0), (0x20, 709, 60.0), (0x10, 1136, 60.0)]
         with mock.patch.object(mem, "frame_counter_candidates", return_value=found):
@@ -356,6 +368,42 @@ class LongRun(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual((rows[0]["pal_characters"], rows[1]["pal_characters"]), ("2", ""))
         self.assertEqual(rows[0]["gc_tick_ms"], "")
+
+
+@unittest.skipUnless(LINUX, "the server harness is Linux only")
+class CollectionProbe(unittest.TestCase):
+    LINE = " GameThread-42 [002] ..... %s: %s: (0x1)\n"
+
+    def test_pauses_are_built_from_complete_collections_of_one_thread(self):
+        text = "# tracer: nop\n" + "".join(self.LINE % (at, name) for at, name in [
+            ("5.000", "marked"), ("5.001", "leave"),  # began before tracing
+            ("10.000", "enter"), ("10.010", "mark"), ("10.080", "marked"), ("10.100", "leave")])
+        text += " Other-43 [001] ..... 10.050: enter: (0x1)\n"
+        found = gcprobe.pauses(gcprobe.parse_trace(text, 42))
+        self.assertEqual(len(found), 1)
+        self.assertAlmostEqual(found[0]["ms"], 100.0, places=3)
+        self.assertAlmostEqual(found[0]["mark_ms"], 70.0, places=3)
+
+    def test_every_interval_is_measured_equally_often_in_a_repeatable_order(self):
+        order = gcprobe.schedule([30.0, 120.0], 4, seed=1)
+        self.assertEqual(sorted(order), [30.0] * 4 + [120.0] * 4)
+        self.assertEqual(order, gcprobe.schedule([30.0, 120.0], 4, seed=1))
+
+    def test_probes_are_refused_when_the_bytes_are_not_the_expected_instruction(self):
+        header = bytearray(64 + 56 + 16)
+        header[:5] = b"\x7fELF\x02"
+        struct.pack_into("<Q", header, 32, 64)
+        struct.pack_into("<HH", header, 54, 56, 1)
+        struct.pack_into("<IIQQQQ", header, 64, 1, 5, 120, 0x1000, 0x1000, 16)
+        header[120] = 0x55
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder) / "server"
+            binary.write_bytes(header)
+            self.assertEqual(gcprobe.probe_offsets(binary, {"enter": (0x1000, 0x55)}), {"enter": 120})
+            with self.assertRaises(RuntimeError):
+                gcprobe.probe_offsets(binary, {"leave": (0x1001, 0xC3)})
+            with self.assertRaises(RuntimeError):
+                gcprobe.probe_offsets(binary, {"enter": (0x9000, 0x55)})
 
 
 if __name__ == "__main__":

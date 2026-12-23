@@ -31,10 +31,12 @@ can run as its own user and its memory can be read. Use one measured server at a
 | `plans/` | `loaded-ab.json`, `config-ab.json` (the two published series), `empty.json` |
 | `palsrv.py` | make, configure, start and stop a disposable server |
 | `sampler.py` | per-tick interval and CPU time, memory, garbage-collection ticks |
+| `gcprobe.py` | times each garbage-collection pause at the engine's own function (needs root and tracefs) |
 | `mem.py` | live console variables, frame counter, count of live game objects |
 | `synthetic.py` | **synthetic** test loads that change the running test process (see the file) |
 | `profile.py` | `perf` sampling with names recovered from the live process |
 | `build_cvindex.py` | rebuild the variable index after a game update (needs `capstone`, `pyelftools`) |
 
-`cvindex-*.json` and the patch in `synthetic.py` belong to one server build. After a game update
-the harness refuses to patch and unverifiable overrides fail the run.
+`cvindex-*.json`, the patch in `synthetic.py` and the probe addresses in `gcprobe.py` belong to one
+server build. After a game update the harness refuses to patch or probe, and unverifiable overrides
+fail the run.
