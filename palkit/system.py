@@ -72,7 +72,8 @@ def build_id(steamapps):
 def config_dir(steamapps=None):
     """Folder holding the client's Engine.ini."""
     if IS_WINDOWS:
-        return Path(os.environ["LOCALAPPDATA"]) / "Pal" / "Saved" / "Config" / "Windows"
+        local = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+        return Path(local) / "Pal" / "Saved" / "Config" / "Windows"
     steamapps = steamapps or find_library()
     if steamapps is None:
         return None

@@ -181,11 +181,14 @@ class CommandLine(Folder):
     def test_no_palworld_gives_one_line_and_no_traceback(self):
         for args, code, text in self.CASES:
             with self.subTest(args=args):
-                env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.dir), "TMPDIR": str(self.dir),
-                       "PYTHONDONTWRITEBYTECODE": "1"}
+                env = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT", "TEMP") if name in os.environ}
+                env.update(HOME=str(self.dir), TMPDIR=str(self.dir), USERPROFILE=str(self.dir))
                 done = subprocess.run([sys.executable, "-B", "-m", "palkit", *args], cwd=str(ROOT), env=env,
                                       capture_output=True, text=True, timeout=60)
                 self.assertNotIn("Traceback", done.stderr + done.stdout)
+                if os.name == "nt":  # The settings folder has a fixed place there, so the answers differ.
+                    self.assertIn(done.returncode, (0, 1))
+                    continue
                 self.assertEqual(done.returncode, code, done.stderr + done.stdout)
                 self.assertIn(text, done.stderr + done.stdout)
 
@@ -197,8 +200,10 @@ class CommandLine(Folder):
                 for name in ("palkit", "config"):
                     shutil.copytree(ROOT / name, kit / name, ignore=shutil.ignore_patterns("__pycache__"))
                 (kit / missing).unlink()
-                done = subprocess.run([sys.executable, "-B", "-m", "palkit", "list"], cwd=kit, capture_output=True,
-                                      text=True, timeout=60)
+                # The packaged Python always finds its own palkit, so name the copy to start.
+                start = (f"import runpy, sys; sys.path.insert(0, {str(kit)!r}); sys.argv = ['palkit', 'list']; "
+                         "runpy.run_module('palkit', run_name='__main__')")
+                done = subprocess.run([sys.executable, "-B", "-c", start], cwd=kit, capture_output=True, text=True, timeout=60)
                 self.assertEqual(done.returncode, 1)
                 self.assertNotIn("Traceback", done.stderr)
                 self.assertRegex(done.stderr, "Extract the whole (palkit )?package again")
