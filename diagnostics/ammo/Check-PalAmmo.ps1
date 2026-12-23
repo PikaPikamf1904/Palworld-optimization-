@@ -3,7 +3,8 @@
   Collects facts about a Palworld installation for the infinite-ammo bug.
 .DESCRIPTION
   Read-only: it changes no game, save or Steam file. It writes one text report
-  next to this script. Names, account ids and server addresses are left out.
+  next to this script. Names and account ids are left out, and config values that
+  look like paths, addresses or emails are hidden.
 .EXAMPLE
   .\Check-PalAmmo.ps1 -Label brother
 .EXAMPLE
@@ -14,12 +15,14 @@ param(
     [Parameter(ParameterSetName = 'Collect')][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Label = 'pc',
     [Parameter(ParameterSetName = 'Collect')][string]$GamePath,
     [Parameter(ParameterSetName = 'Collect')][string]$SavedPath,
-    [Parameter(ParameterSetName = 'Collect')][string]$OutputFolder = $PSScriptRoot,
+    [Parameter(ParameterSetName = 'Collect')][string]$OutputFolder,
     [Parameter(ParameterSetName = 'Compare', Mandatory = $true)][string]$Compare,
     [Parameter(ParameterSetName = 'Compare', Mandatory = $true)][string]$With
 )
 $ErrorActionPreference = 'Stop'
 $AppId = '1623730'
+# Windows PowerShell 5.1 can leave $PSScriptRoot empty inside param().
+if (-not $OutputFolder) { $OutputFolder = $PSScriptRoot }
 
 function Read-Report([string]$Path) {
     $facts = [ordered]@{}
@@ -110,7 +113,8 @@ $facts['mods.settings'] = if (Test-Path -LiteralPath $modSettings) {
 foreach ($name in 'Engine.ini', 'Game.ini', 'Input.ini') {
     $file = Join-Path $SavedPath "Config/Windows/$name"
     $lines = if (Test-Path -LiteralPath $file) {
-        @(Get-Content -LiteralPath $file | Where-Object { $_.Trim() -and $_ -notmatch '^\s*[;#]' -and $_ -notmatch '^\+?Paths=' })
+        @(Get-Content -LiteralPath $file | Where-Object { $_.Trim() -and $_ -notmatch '^\s*[;#]' -and $_ -notmatch '^\+?Paths=' } |
+            ForEach-Object { $_ -replace '=(.*[\\/@].*|.*\d+\.\d+\.\d+\.\d+.*)$', '=(hidden)' })
     } else { @() }
     $facts["config.$name"] = if ($lines) { $lines -join ' | ' } else { 'empty or missing' }
 }

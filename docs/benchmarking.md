@@ -11,17 +11,17 @@
 1. In Desktop Mode run `./palkit.sh steamos`.
 2. Paste the line it prints into Steam > Palworld > Properties > Launch options.
 3. Logging starts with **Left Shift + F2**. With no keyboard, use `./palkit.sh steamos --autostart 240` to start 240 seconds after launch.
-4. `session` asks questions in a terminal, so use Desktop Mode for it. In Gaming Mode, play first and save the newest log afterwards with `./palkit.sh record travel vanilla`.
+4. `session` asks questions in a terminal, so use Desktop Mode for it. In Gaming Mode, play first and save the newest log afterwards with `./palkit.sh record travel vanilla`, before changing any setting.
 
 ## Run a benchmark
 
-```bat
-palkit session travel --arms vanilla,vanilla-plus --runs 5
+```powershell
+.\palkit session travel --arms vanilla,vanilla-plus --runs 5
 ```
 
 It asks you to open and close the game at the right moments, applies and removes the settings, mixes the order of the runs, and writes `results/travel/report.md`. Two arms at 5 runs is 11 launches, roughly an hour.
 
-An arm can be `vanilla`, `framework`, a profile, or a single setting from `palkit list`:
+An arm can be `vanilla`, `framework`, a profile, or a single setting from `.\palkit list`:
 
 | Question | Arms |
 |---|---|
@@ -62,19 +62,19 @@ Shipping builds hide the console, so this needs UE4SS. Do it once per game versi
 
 1. Install UE4SS for Palworld and copy `mod/PalkitProbe` into its `Mods` folder.
 2. Apply a profile, load a world, wait a minute, and close the game.
-3. Run `palkit verify "path\to\UE4SS.log"`. Do not benchmark settings marked IGNORED.
+3. Run `.\palkit verify "path\to\UE4SS.log"`. Do not benchmark settings marked IGNORED. A setting that does not exist also reads as 0, so "ok" is weaker evidence for settings wanted at 0.
 4. Remove UE4SS.
 
 ## Dedicated servers
 
 With `RESTAPIEnabled=True` and an admin password set:
 
-```sh
-palkit server --seconds 300 --output server.csv
+```powershell
+.\palkit server --seconds 300 --output server.csv
 ```
 
 Start the server with `-enable-gamedata-api` to log how many Pals are active. Only counts are saved, never player names or addresses. Results from an empty server mean nothing.
 
 ## Other captures
 
-`palkit import file.csv travel vanilla` accepts any PresentMon or MangoHud CSV. `palkit compare travel` rebuilds the report.
+`.\palkit import file.csv travel vanilla` accepts any PresentMon or MangoHud CSV. `.\palkit compare travel` rebuilds the report.

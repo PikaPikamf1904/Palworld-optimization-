@@ -1,5 +1,6 @@
 """Find the game and describe the machine. Collects no names, serials or account ids."""
 
+import csv
 import hashlib
 import json
 import os
@@ -105,9 +106,18 @@ def game_settings(path):
     return found
 
 
+def windows_game_pid():
+    # CSV output matters: the default table cuts names at 25 characters, and this one has 27.
+    output = _run(["tasklist", "/FI", f"IMAGENAME eq {GAME_PROCESS}", "/FO", "CSV", "/NH"])
+    for row in csv.reader(output.splitlines()):
+        if len(row) > 1 and row[0].lower() == GAME_PROCESS.lower():
+            return int(row[1])
+    return None
+
+
 def game_running():
     if IS_WINDOWS:
-        return GAME_PROCESS.lower() in _run(["tasklist", "/FI", f"IMAGENAME eq {GAME_PROCESS}", "/NH"]).lower()
+        return windows_game_pid() is not None
     # Kernel names are cut at 15 characters, so match the full command line.
     return bool(_run(["pgrep", "-f", GAME_PROCESS]).strip())
 

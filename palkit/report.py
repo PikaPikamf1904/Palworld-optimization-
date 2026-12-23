@@ -31,12 +31,13 @@ def load_scenario(folder):
     arms, problems = {}, []
     for meta in sorted(Path(folder).glob("*/*/meta.json")):
         try:
+            if json.loads(meta.read_text(encoding="utf-8")).get("warmup"):
+                continue
             run = load_run(meta.parent)
         except (ValueError, OSError, KeyError) as error:
             problems.append(f"{meta.parent.parent.name}/{meta.parent.name} skipped: {error}")
             continue
-        if not run["meta"].get("warmup"):
-            arms.setdefault(meta.parent.parent.name, []).append(run)
+        arms.setdefault(meta.parent.parent.name, []).append(run)
     return arms, problems
 
 
@@ -54,13 +55,20 @@ def check_validity(arms):
     differs("Hardware, driver or power plan", lambda r: r["meta"]["system"].get("hardware"))
     differs("Proton version", lambda r: r["meta"]["system"].get("proton"))
     differs("In-game graphics settings", lambda r: r["meta"]["system"].get("game_settings"))
+    typical = statistics.median(run["metrics"]["seconds"] for run in runs)
+    baseline_ini = {r["meta"]["system"].get("engine_ini_sha") for r in arms.get("vanilla", [])} - {None}
     for arm, group in arms.items():
+        if arm not in ("vanilla", "framework") and baseline_ini & {
+                r["meta"]["system"].get("engine_ini_sha") for r in group}:
+            warnings.append(f"'{arm}' has the same Engine.ini as vanilla, so its settings were probably not applied.")
         if len({r["meta"]["system"].get("engine_ini_sha") for r in group}) > 1:
             warnings.append(f"Engine.ini changed between runs of '{arm}'.")
         if len(group) < stats.MIN_RUNS:
             warnings.append(f"'{arm}' has {len(group)} run(s); {stats.MIN_RUNS} are needed for a verdict.")
         for run in group:
             label = f"{arm}/{run['name']}"
+            if abs(run["metrics"]["seconds"] - typical) > 0.1 * typical:
+                warnings.append(f"{label} lasted {run['metrics']['seconds']:.0f} s; most runs lasted {typical:.0f} s.")
             if run["meta"]["system"].get("on_battery"):
                 warnings.append(f"{label} ran on battery power.")
             if run["cap"]:

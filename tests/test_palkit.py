@@ -217,6 +217,29 @@ class ProfileTest(Temp):
         with self.assertRaises(profiles.ProfileError):
             profiles.apply(self.dir / "none" / "Engine.ini", [self.ONE])
 
+    def test_read_only_file_is_refused_untouched(self):
+        ini = self.ini("[A]\nx=1\n")
+        ini.chmod(0o444)
+        with self.assertRaisesRegex(profiles.ProfileError, "read-only"):
+            profiles.apply(ini, [self.ONE])
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["Engine.ini"])
+        ini.chmod(0o644)
+
+    def test_damaged_state_is_explained(self):
+        ini = self.ini("[A]\nx=1\n")
+        for text in ("", "[]", "{}"):
+            self.write(profiles.STATE_NAME, text)
+            with self.assertRaisesRegex(profiles.ProfileError, "damaged"):
+                profiles.remove(ini)
+
+    def test_overlapping_profiles(self):
+        ini = self.ini("[ConsoleVariables]\nr.One=7\n")
+        profiles.apply(ini, [self.ONE])
+        profiles.apply(ini, [self.ONE, self.TWO])
+        profiles.remove(ini, ["pal.Two"])
+        profiles.remove(ini)
+        self.assertEqual(ini.read_text().strip(), "[ConsoleVariables]\nr.One=7")
+
     def test_unknown_name(self):
         with self.assertRaises(profiles.ProfileError):
             profiles.resolve(profiles.load_config(), "nope")
@@ -270,7 +293,7 @@ class ReportTest(Temp):
     def run_files(self, arm, number, frame_ms, warmup=False, build="1", sha="x"):
         folder = self.dir / "route" / arm / f"r{number}"
         generator = random.Random(f"{arm}{number}")
-        frames = [round(generator.gauss(frame_ms, 1.5), 3) for _ in range(600)]
+        frames = [round(generator.gauss(frame_ms, 1.5), 3) for _ in range(round(18000 / frame_ms))]
         self.write(f"route/{arm}/r{number}/frames.csv", presentmon_csv(frames))
         meta = {"arm": arm, "scenario": "route", "warmup": warmup, "load_seconds": 30.0,
                 "system": {"game_build_id": build, "hardware": {"cpu": "test"}, "engine_ini_sha": sha}}
@@ -279,7 +302,7 @@ class ReportTest(Temp):
     def test_comparison(self):
         for i in range(5):
             self.run_files("vanilla", i, 30)
-            self.run_files("low-end", i, 20)
+            self.run_files("low-end", i, 20, sha="low")
         self.run_files("vanilla", 9, 200, warmup=True)
         result = report.compare(self.dir / "route")
         self.assertEqual(result["arms"]["vanilla"]["runs"], 5)
@@ -298,6 +321,11 @@ class ReportTest(Temp):
         for expected in ("Game build differs", "Engine.ini changed", "r3 skipped", "are needed"):
             self.assertIn(expected, warnings)
 
+    def test_settings_not_applied_is_reported(self):
+        self.run_files("vanilla", 1, 30)
+        self.run_files("low-end", 1, 30)
+        self.assertIn("probably not applied", " ".join(report.compare(self.dir / "route")["warnings"]))
+
     def test_no_baseline(self):
         self.run_files("low-end", 1, 30)
         with self.assertRaises(ValueError):
@@ -305,7 +333,15 @@ class ReportTest(Temp):
 
 
 class SessionTest(Temp):
-    def play(self, running, record):
+    def test_failed_run_can_be_retried(self):
+        def fail_once(count):
+            if count == 2:
+                raise recorder.RecordError("boom")
+        _, code, seen = self.play(lambda: False, fail_once)
+        self.assertEqual((code, len(seen)), (0, 6))
+        self.assertEqual(seen[1], seen[2])
+
+    def play(self, running, record, stop_on_retry=False):
         """Run a session with a fake game; returns the ini path and exit code."""
         ini = self.write("Engine.ini", "[A]\nx=1\n")
         seen = []
@@ -313,8 +349,12 @@ class SessionTest(Temp):
         def fake(scenario, arm, seconds, delay, warmup, load_seconds=None):
             seen.append((arm, warmup, sorted(profiles.status(ini))))
             return record(len(seen))
-        with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system, "game_running", running), \
-                mock.patch.object(recorder, "record_windows", fake), mock.patch("builtins.input", return_value=""), \
+        def answer(prompt):
+            if stop_on_retry and "retry" in prompt:
+                raise KeyboardInterrupt
+            return ""
+        with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(recorder, "find_presentmon"), mock.patch.object(system, "game_running", running), \
+                mock.patch.object(recorder, "record_windows", fake), mock.patch("builtins.input", answer), \
                 mock.patch.object(cli, "write_report"), contextlib.redirect_stdout(io.StringIO()), \
                 contextlib.redirect_stderr(io.StringIO()):
             code = cli.main(["session", "route", "--arms", "vanilla,low-end", "--runs", "2", "--ini", str(ini)])
@@ -334,8 +374,8 @@ class SessionTest(Temp):
             if profiles.status(self.dir / "Engine.ini"):
                 state["open"] = True
                 raise recorder.RecordError("boom")
-        ini, code, _ = self.play(lambda: state["open"], fail_on_low_end)
-        self.assertEqual(code, 1)
+        ini, code, _ = self.play(lambda: state["open"], fail_on_low_end, stop_on_retry=True)
+        self.assertEqual(code, 130)
         self.assertTrue(profiles.status(ini))
         profiles.remove(ini)
         self.assertEqual(ini.read_text().strip(), "[A]\nx=1")
@@ -383,7 +423,38 @@ class ServerTest(Temp):
             recorder.sample_server(self.url, "bad", 0.3, self.dir / "s.csv")
 
 
+class RecorderTest(Temp):
+    def test_same_log_cannot_count_twice(self):
+        log = self.write("log.csv", presentmon_csv([20.0] * 200))
+        with mock.patch.object(recorder, "RESULTS", self.dir / "results"):
+            recorder.import_log(log, "route", "vanilla")
+            with self.assertRaisesRegex(recorder.RecordError, "already saved"):
+                recorder.import_log(log, "route", "low-end")
+
+    def test_computer_name_removed(self):
+        path = self.write("c.csv", '"(PDH-CSV 4.0)","\\\\SECRET-PC\\Memory\\Available MBytes"\r\n"t","2048"\r\n')
+        recorder.strip_computer_name(path)
+        self.assertNotIn("SECRET", path.read_text())
+        self.assertEqual(captures.read_counters(path)["ram_available_gb"], 2)
+
+    def test_short_mangohud_log_refused(self):
+        log = self.write("log.csv", MANGO + "\n" + "50,20,40,0,90,60,70,2000,1000,5.5,80,10,0,8,4000,1\n" * 200)
+        args = mock.Mock(seconds=120, scenario="route")
+        with mock.patch.object(system, "IS_WINDOWS", False), mock.patch("builtins.input"), \
+                mock.patch.object(recorder, "newest_mangohud_log", return_value=log), \
+                self.assertRaisesRegex(recorder.RecordError, "only 4 of 120"):
+            cli.record_once(args, "vanilla", False, None)
+
+
 class SystemTest(Temp):
+    def test_windows_process_name_is_not_truncated(self):
+        listing = '"Palworld-Win64-Shipping.exe","4321","Console","1","9,000,000 K"\n'
+        with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system, "_run", return_value=listing) as run:
+            self.assertTrue(system.game_running())
+            self.assertIn("CSV", run.call_args[0][0])
+        with mock.patch.object(system, "_run", return_value="INFO: No tasks are running.\n"):
+            self.assertIsNone(system.windows_game_pid())
+
     def test_fingerprint_ignores_order_case_and_comments(self):
         a = self.write("a.ini", "; hi\n[S]\nA=1\nb=2\n")
         b = self.write("b.ini", "[s]\nB=2\n\na=1\n")

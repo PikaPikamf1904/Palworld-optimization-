@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import stat
 from pathlib import Path
 
 SECTION = "[ConsoleVariables]"
@@ -64,11 +65,20 @@ def _read(ini):
     return text.splitlines(), "\r\n" if "\r\n" in text else "\n", encoding
 
 
+def _replace(path, data):
+    """Replace a file atomically so a crash cannot leave it half written."""
+    temp = path.with_name(path.name + ".palkit-tmp")
+    temp.write_bytes(data)
+    os.replace(temp, path)
+
+
 def _write(ini, lines, newline, encoding):
-    """Replace the file atomically so a crash cannot leave it half written."""
-    temp = ini.with_name(ini.name + ".palkit-tmp")
-    temp.write_bytes((newline.join(lines) + newline).encode(encoding))
-    os.replace(temp, ini)
+    _replace(ini, (newline.join(lines) + newline).encode(encoding))
+
+
+def _require_writable(ini):
+    if ini.exists() and not ini.stat().st_mode & stat.S_IWRITE:
+        raise ProfileError(f"{ini} is read-only. Clear 'Read-only' in its Properties, then try again")
 
 
 def _key(line):
@@ -97,13 +107,20 @@ def _same(a, b):
 
 def _load_state(ini):
     path = ini.with_name(STATE_NAME)
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"applied": {}}
+    if not path.exists():
+        return {"applied": {}}
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        state["applied"].items()
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise ProfileError(f"{path} is damaged. Restore {BACKUP_NAME} over Engine.ini, then delete it") from error
+    return state
 
 
 def _save_state(ini, state):
     path = ini.with_name(STATE_NAME)
     if state["applied"]:
-        path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        _replace(path, (json.dumps(state, indent=2) + "\n").encode("utf-8"))
     elif path.exists():
         path.unlink()
 
@@ -113,10 +130,11 @@ def apply(ini, settings):
     ini = Path(ini)
     if not ini.parent.is_dir():
         raise ProfileError(f"{ini.parent} does not exist; start the game once first")
+    _require_writable(ini)
     lines, newline, encoding = _read(ini)
     state = _load_state(ini)
     if ini.exists() and not state["applied"]:
-        shutil.copy2(ini, ini.with_name(BACKUP_NAME))
+        shutil.copyfile(ini, ini.with_name(BACKUP_NAME))
     if not any(line.strip().lower() == SECTION.lower() for line in lines):
         lines += ([""] if lines and lines[-1].strip() else []) + [SECTION]
     for item in settings:
@@ -139,6 +157,9 @@ def remove(ini, cvars=None):
     """Undo settings applied by this kit. Values changed by hand since are kept."""
     ini = Path(ini)
     state = _load_state(ini)
+    if not state["applied"]:
+        return []
+    _require_writable(ini)
     lines, newline, encoding = _read(ini)
     kept = []
     for cvar in list(state["applied"]) if cvars is None else cvars:

@@ -5,6 +5,7 @@ import getpass
 import json
 import os
 import random
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -77,6 +78,8 @@ def cmd_verify(args):
         print(f"{'ok     ' if matches else 'IGNORED'} {cvar}: wanted {wanted}, live {live}")
     if not results:
         raise profiles.ProfileError("no palkit settings are applied, so there is nothing to verify")
+    if any(float(wanted) == 0 for wanted, _, _ in results.values()):
+        print("Note: a setting that does not exist also reads as 0, so 'ok' is weaker for settings wanted at 0.")
     if not all(matches for _, _, matches in results.values()):
         raise profiles.ProfileError("some settings did not take effect; do not benchmark them")
 
@@ -116,6 +119,21 @@ def session_order(arms, runs, seed):
     return order
 
 
+def record_once(args, arm, warmup, load_seconds):
+    if system.IS_WINDOWS:
+        recorder.record_windows(args.scenario, arm, args.seconds, args.delay, warmup, load_seconds)
+        return
+    stamp = time.time()
+    input(f"Press Left Shift + F2 in game, play the route for {args.seconds} s, then press Enter.")
+    log = recorder.newest_mangohud_log(stamp)
+    if log is None:
+        raise recorder.RecordError("no new MangoHud log appeared")
+    seconds = sum(captures.read_frames(log)["frames"]) / 1000
+    if seconds < 0.9 * args.seconds:
+        raise recorder.RecordError(f"the log covers only {seconds:.0f} of {args.seconds} seconds")
+    recorder.import_log(log, args.scenario, arm, warmup, load_seconds)
+
+
 def cmd_session(args):
     config = profiles.load_config()
     arms = args.arms.split(",")
@@ -124,6 +142,8 @@ def cmd_session(args):
     for arm in arms:
         if arm not in ("vanilla", "framework"):
             profiles.resolve(config, arm)
+    if system.IS_WINDOWS:
+        recorder.find_presentmon()
     ini = ini_path(args)
     if profiles.status(ini):
         raise profiles.ProfileError("palkit settings are already applied; run 'palkit remove' first")
@@ -145,15 +165,13 @@ def cmd_session(args):
             input("Press Enter as soon as you can move.")
             load_seconds = round(time.monotonic() - began, 1)
             input(f"Go to the start of '{args.scenario}', then press Enter.")
-            if system.IS_WINDOWS:
-                recorder.record_windows(args.scenario, arm, args.seconds, args.delay, warmup, load_seconds)
-            else:
-                stamp = time.time()
-                input(f"Press Left Shift + F2 in game, play the route for {args.seconds} s, then press Enter.")
-                log = recorder.newest_mangohud_log(stamp)
-                if log is None:
-                    raise recorder.RecordError("no new MangoHud log appeared")
-                recorder.import_log(log, args.scenario, arm, warmup, load_seconds)
+            while True:
+                try:
+                    record_once(args, arm, warmup, load_seconds)
+                    break
+                except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
+                    print(f"This run was not saved: {error}")
+                    input("Return to the start of the route and press Enter to retry, or Ctrl+C to stop.")
     finally:
         # An open game rewrites Engine.ini on exit, so removing now could be undone.
         if system.game_running():
@@ -251,7 +269,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
         return 130
-    except (ValueError, RuntimeError, OSError) as error:
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     return 0

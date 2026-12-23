@@ -17,15 +17,15 @@ Tools for finding out what makes Palworld slow, and settings profiles that can b
 
 Needs Python 3.9 or newer and nothing else. On Windows: `winget install Python.Python.3.13`. SteamOS should already have it.
 
-On SteamOS, use `./palkit.sh` in place of `palkit`.
+Open a terminal in this folder. On SteamOS, use `./palkit.sh` in place of `.\palkit`.
 
-```bat
-palkit info                 show this PC and the game version
-palkit list                 show profiles and what each setting costs visually
-palkit apply low-end        apply a profile (close Palworld first)
-palkit apply low-end --skip foliage-density
-palkit status               show what is applied
-palkit remove               undo everything
+```powershell
+.\palkit info                 show this PC and the game version
+.\palkit list                 show profiles and what each setting costs visually
+.\palkit apply low-end        apply a profile (close Palworld first)
+.\palkit apply low-end --skip foliage-density
+.\palkit status               show what is applied
+.\palkit remove               undo everything
 ```
 
 Only `Engine.ini` is changed. Saves and game files are never touched. A copy of the original is kept beside it as `Engine.ini.palkit-backup`.

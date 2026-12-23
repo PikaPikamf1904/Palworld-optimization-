@@ -9,7 +9,7 @@ For the Lenovo Yoga 7i: i7-1355U, Iris Xe, 16 GB shared between CPU and GPU.
 They are free, need no mod, and will probably help more than any profile. Change one at a time.
 
 1. **Plug in** and choose the performance power mode (Fn+Q on many Lenovo laptops; Windows Settings > Power).
-2. **Check memory:** `palkit info` lists `ram_modules`. One module means half the memory bandwidth, which hurts integrated graphics badly.
+2. **Check memory:** `.\palkit info` lists `ram_modules`. One module means half the memory bandwidth, which hurts integrated graphics badly.
 3. **Update the Intel graphics driver** from Intel or Lenovo.
 4. **Lower the resolution** to 1280x800 (or 1280x720). This is the biggest lever.
 5. Set every graphics option to its lowest, then turn on upscaling (FSR or TSR) in Performance mode.
@@ -20,8 +20,8 @@ They are free, need no mod, and will probably help more than any profile. Change
 
 ## Then test the profile
 
-```bat
-palkit session travel --arms vanilla,vanilla-plus,low-end --runs 5
+```powershell
+.\palkit session travel --arms vanilla,vanilla-plus,low-end --runs 5
 ```
 
 In-game settings must be identical for all runs.
@@ -51,7 +51,7 @@ The profile also includes the two Vanilla+ settings, which should have no visual
 | `texture-filtering` | Ground textures blur sooner at shallow angles. | None known. |
 | `foliage-density` | Sparser grass and small plants. | Sparser grass can make targets easier to see; avoid in PvP. |
 
-Leave any of these out with `--skip`, for example `palkit apply low-end --skip volumetric-fog foliage-density`.
+Leave any of these out with `--skip`, for example `.\palkit apply low-end --skip volumetric-fog foliage-density`.
 
 ## Kept out of every profile
 

@@ -26,7 +26,8 @@ class AmmoCheckTest(unittest.TestCase):
         self.put(f"Saved/SaveGames/{STEAM_ID}/AAAA/Level.sav", "x" * 4096)
         self.put(f"Saved/SaveGames/{STEAM_ID}/AAAA/Players/0001.sav", "x")
         self.put(f"Saved/SaveGames/{STEAM_ID}/AAAA/backup/world/1/Level.sav", "x")
-        self.put("Saved/Config/Windows/Engine.ini", "[Core.System]\nPaths=../x\n[ConsoleVariables]\nr.Test=1\n")
+        self.put("Saved/Config/Windows/Engine.ini", "[Core.System]\nPaths=../x\n[ConsoleVariables]\nr.Test=1\n"
+                 "Host=203.0.113.9:8211\nDir=C:\\Users\\Someone\\x\n")
 
     def put(self, name, text):
         path = self.dir / name
@@ -51,7 +52,7 @@ class AmmoCheckTest(unittest.TestCase):
         output, text = self.collect("a")
         self.assertIn("No known mod files", output)
         for line in ("steam.buildid=123", "mods.loader_files=none", "worlds.count=1", "config.Game.ini=empty or missing",
-                     "config.Engine.ini=[Core.System] | [ConsoleVariables] | r.Test=1"):
+                     "config.Engine.ini=[Core.System] | [ConsoleVariables] | r.Test=1 | Host=(hidden) | Dir=(hidden)"):
             self.assertIn(line, text)
         self.assertRegex(text, r"world1=level 4 KB, players 1, custom world settings no")
         after = self.snapshot()
@@ -60,6 +61,8 @@ class AmmoCheckTest(unittest.TestCase):
 
     def test_no_private_data(self):
         _, text = self.collect("a")
+        for secret in ("203.0.113.9", "Someone"):
+            self.assertNotIn(secret, text)
         self.assertNotIn(STEAM_ID, text)
         self.assertNotIn(str(self.dir), text)
         self.assertIsNone(re.search(r"\b7656119\d{10}\b", text))
@@ -74,6 +77,16 @@ class AmmoCheckTest(unittest.TestCase):
         done = self.shell("-Compare", str(self.dir / "PalAmmo-clean.txt"), "-With", str(self.dir / "PalAmmo-modded.txt"))
         self.assertIn("modded: Win64/dwmapi.dll", done.stdout)
         self.assertIn("2 difference(s).", done.stdout)
+
+    def test_report_goes_beside_the_script_by_default(self):
+        copy = self.dir / "kit" / SCRIPT.name
+        copy.parent.mkdir()
+        shutil.copyfile(SCRIPT, copy)
+        done = subprocess.run([SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(copy), "-Label", "x",
+                               "-GamePath", str(self.game), "-SavedPath", str(self.saved)],
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue((copy.parent / "PalAmmo-x.txt").is_file())
 
     def test_missing_game(self):
         self.assertNotEqual(self.shell("-GamePath", str(self.dir / "nope")).returncode, 0)

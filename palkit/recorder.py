@@ -4,6 +4,7 @@ import base64
 import csv
 import datetime
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -61,16 +62,18 @@ def typeperf_command(pid, output, seconds):
             "-si", "1", "-sc", str(seconds), "-f", "CSV", "-y", "-o", str(output)]
 
 
-def game_pid():
-    output = system._run(["tasklist", "/FI", f"IMAGENAME eq {system.GAME_PROCESS}", "/FO", "CSV", "/NH"])
-    for row in csv.reader(output.splitlines()):
-        if len(row) > 1 and row[0].lower() == system.GAME_PROCESS.lower():
-            return int(row[1])
-    raise RecordError("Palworld is not running")
+def strip_computer_name(path):
+    """typeperf writes \\\\COMPUTER\\counter in its header; keep only the counter."""
+    if not path.is_file():
+        return
+    header, newline, rest = path.read_bytes().partition(b"\n")
+    path.write_bytes(re.sub(rb'"\\\\[^\\"]+\\', b'"\\\\', header) + newline + rest)
 
 
 def record_windows(scenario, arm, seconds, delay, warmup, load_seconds=None):
-    exe, pid = find_presentmon(), game_pid()
+    exe, pid = find_presentmon(), system.windows_game_pid()
+    if pid is None:
+        raise RecordError("Palworld is not running")
     info = system.describe()
     folder = run_folder(scenario, arm)
     print(f"Switch to the game now. Recording starts in {delay} s and lasts {seconds} s.")
@@ -86,11 +89,15 @@ def record_windows(scenario, arm, seconds, delay, warmup, load_seconds=None):
             counters.wait(timeout=10)
         except subprocess.TimeoutExpired:
             counters.terminate()
+            counters.wait()
+    strip_computer_name(folder / "counters.csv")
     if done.returncode != 0 or not (folder / "frames.csv").is_file():
-        shutil.rmtree(folder)
+        shutil.rmtree(folder, ignore_errors=True)
         hint = " Run this window as administrator." if "access denied" in (done.stdout + done.stderr).lower() else ""
         raise RecordError(f"PresentMon failed.{hint} {done.stderr.strip()[:300]}")
     save_meta(folder, arm, scenario, warmup, load_seconds, info)
+    if not (folder / "counters.csv").is_file() or not captures.read_counters(folder / "counters.csv"):
+        print("Warning: no CPU, GPU or memory data for this run. Frame times were saved.")
     print("\aDone.")
     return folder
 
@@ -98,6 +105,10 @@ def record_windows(scenario, arm, seconds, delay, warmup, load_seconds=None):
 def import_log(path, scenario, arm, warmup=False, load_seconds=None):
     """Copy an existing PresentMon or MangoHud CSV into the results tree."""
     captures.read_frames(path)
+    data = Path(path).read_bytes()
+    for other in RESULTS.glob("*/*/*/frames.csv"):
+        if other.stat().st_size == len(data) and other.read_bytes() == data:
+            raise RecordError(f"this log was already saved as {other.parent}")
     folder = run_folder(scenario, arm)
     shutil.copy2(path, folder / "frames.csv")
     save_meta(folder, arm, scenario, warmup, load_seconds)
