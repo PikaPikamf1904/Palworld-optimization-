@@ -229,9 +229,11 @@ class Objects:
                     flags = struct.unpack_from("<I", header, 8)[0]
                     if flags & 0x30:  # class default object or template
                         continue
-                    yield address, self.lineage(struct.unpack_from("<Q", header, 0x10)[0])
+                    chain = self.lineage(struct.unpack_from("<Q", header, 0x10)[0])
                 except (OSError, struct.error):
                     continue
+                if chain:  # empty when the object was freed while it was being read
+                    yield address, chain
 
 
 # Groups that answer "what is being simulated?". Matched against any ancestor class name.

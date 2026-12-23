@@ -100,7 +100,7 @@ difference" means "nothing that large", not "exactly the same".
 | 30 ticks/s (`NetServerMaxTickRate=30`) | 18.17 (+19%, p 0.008) | 54 (-40%, p 0.008) | 142 | 2565 | **trade-off, not an optimisation:** half as many updates per second |
 
 The 120 s arm's shorter "longest tick" only means that **no garbage collection fell inside the
-30 s sample**. The pause still happens, a quarter as often; how long it lasts then was not measured.
+30 s sample**. The pause still happens, a quarter as often; its length is measured in section 5a.
 
 **Launch flags and streaming** (30 s sample after 30 s warm-up, one manual save at the end):
 
@@ -121,6 +121,49 @@ The synthetic arm changes a property on 28 game objects in the test process. It 
 Pals or production ticks by design, but that was **not verified**, nor was anything checked about
 what a player would see or whether cells load correctly afterwards. It is a lead for a future mod,
 not a recommendation.
+
+## 5a. The garbage-collection pause, measured directly
+
+`tools/server/gcprobe.py` puts kernel breakpoints on the engine's collect function, so each pause is
+timed at its own start and end. Heavy synthetic world, 2 cores, **Runtime**. Main metric, chosen
+before the runs: **length of that call in ms**.
+
+**Does a longer interval make each pause longer? Yes, somewhat, in both series.** Two series, each in one server, interval changed live in random order:
+
+| Series | Pause at 30 s, ms | Pause at 120 s, ms |
+|---|---|---|
+| 1 (96 probes; totals read about 25 ms high, probably from the probes) | 110, 109, 102, 118 (10 s: 120, 111, 131, 84) | 187, 129 |
+| 2 (`gcprobe.py`, 4 probes; the accurate one) | 69, 70 | 90, 77 |
+
+In both series every 120 s pause was longer than every 30 s pause in the same server: +48 ms (44%)
+in series 1 and +14 ms (20%) in series 2. An exact test that keeps the two series apart gives
+p 0.011 (series 2 alone: p 0.33). Only two 120 s pauses were timed in each series, so the size of
+the increase is poorly known. The reason is not known; the object count was nearly the same.
+
+**Total stopped time still falls.** Series 2: 2 pauses a minute of 70 ms make 139 ms per minute at
+30 s; half a pause a minute of 84 ms makes 42 ms at 120 s (-70%; series 1: -64%). So a longer
+interval means fewer but somewhat longer stops. Memory effect over hours: not measured.
+
+**What the pause is made of.** Marking (walking every reachable object) is nearly all of it: series 2
+gives 96% of the pause (66-86 ms of 69-90 ms). Removing and destroying garbage happens in later frames, not in this call.
+Series 1 showed a second part of about 25 ms. It is gone with 4 probes, so it was most likely the
+cost of series 1's own probes. The shipping binary has no garbage-collection log messages to
+compare with (Static).
+
+**Settings that might shorten it** (marking time, series with 96 probes):
+
+| Variable | Result | Verdict |
+|---|---|---|
+| `gc.AllowParallelGC=0` (live) | 116 against 71 ms (6 collections each, p 0.002) | **worse**; parallel marking is already on |
+| `gc.MinDesiredObjectsPerSubTask=32` (live, default 128) | 74 against 71 ms (6 each, p 0.69) | no shorter; rejected |
+| `gc.BlueprintClusteringEnabled=1` (at start, default 0) | objects in clusters 32,300 → 118,200; marking, mean per run: 57, 68, 85 against 97, 98, 261 ms (3 runs each, p 0.1) | **a lead only** (no crash, 122 Pals in every run) |
+
+Not tested: `gc.ActorClusteringEnabled` (already 1), `gc.IncrementalBeginDestroyEnabled` and
+`gc.MultithreadedDestructionEnabled` (already 1; they act on later frames),
+`gc.FlushStreamingOnGC` and `gc.MinGCClusterSize` (current values not read).
+
+Clustering needs more runs before anyone should use it: 3 against 3 cannot give p below 0.1, the
+261 ms run was disturbed by other load, and nothing was checked over a long session.
 
 ## 6. Long run
 
@@ -171,12 +214,12 @@ warnings count here; ignore any timing.** One run each, **Runtime**.
 | Problem | Change | Cost |
 |---|---|---|
 | Not enough CPU | `NetServerMaxTickRate=30` under `[/Script/OnlineSubsystemUtils.IpNetDriver]` in `Engine.ini` | half as many updates per second |
-| A 0.1 s stop every 30 s with many bases | `gc.TimeBetweenPurgingPendingKillObjects=120` under `[ConsoleVariables]` in `Engine.ini` | the stop becomes rarer, not proven shorter; memory effect over hours unknown |
+| A 0.1 s stop every 30 s with many bases | `gc.TimeBetweenPurgingPendingKillObjects=120` under `[ConsoleVariables]` in `Engine.ini` | a quarter as many stops, so less stopped time in total, but each one is probably longer (section 5a); memory effect over hours unknown |
 
 ## 9. Not done
 
 - No players, so no networking, replication, combat or client cost.
 - Windows dedicated server not tested.
-- The length of a garbage-collection pause at a 120 s interval.
+- More than two 120 s collections per series, and any pause with players connected.
 - The medium world was not measured with the harness.
 - Base production rates were not compared, so no setting here is proven to leave gameplay unchanged.
