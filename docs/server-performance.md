@@ -124,9 +124,9 @@ not a recommendation.
 
 ## 6. Long run
 
-Two servers ran **side by side** for 25 minutes (heavy synthetic world on two cores, empty server on
-the other two, with the measuring scripts sharing those). So **only memory, crashes and warnings
-count here; ignore any timing.** One run each, **Runtime**.
+Two servers ran for 25 minutes each, **side by side** for about 20 of them (heavy synthetic world on
+two cores; empty server and the measuring scripts on the other two). So **only memory, crashes and
+warnings count here; ignore any timing.** One run each, **Runtime**.
 
 | | Heavy | Empty |
 |---|---|---|
