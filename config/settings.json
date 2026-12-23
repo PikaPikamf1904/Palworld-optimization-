@@ -1,0 +1,277 @@
+{
+  "tested_game_version": "v1.1.1.106792",
+  "note": "server_value is the live value read from the Linux dedicated server. The client may use other values. Every goal is a hypothesis until a client benchmark confirms it.",
+  "profiles": {
+    "vanilla-plus": {
+      "description": "Smoother streaming with no intended visual loss.",
+      "settings": [
+        "stream-actor-budget",
+        "stream-priority-time"
+      ]
+    },
+    "low-end": {
+      "description": "Vanilla+ plus visual cuts for Intel Iris Xe and similar integrated graphics.",
+      "settings": [
+        "stream-actor-budget",
+        "stream-priority-time",
+        "volumetric-fog",
+        "shadow-resolution",
+        "shadow-cascades",
+        "shadow-distance",
+        "contact-shadows",
+        "capsule-shadows",
+        "distance-field-ao",
+        "ambient-occlusion",
+        "screen-reflections",
+        "lumen-gi",
+        "lumen-reflections",
+        "depth-of-field",
+        "motion-blur",
+        "lens-flare",
+        "refraction",
+        "translucent-lighting",
+        "texture-filtering",
+        "foliage-density"
+      ]
+    },
+    "steam-machine": {
+      "description": "Same as Vanilla+ until the hardware is tested.",
+      "settings": [
+        "stream-actor-budget",
+        "stream-priority-time"
+      ]
+    }
+  },
+  "settings": [
+    {
+      "id": "stream-actor-budget",
+      "cvar": "s.LevelStreamingActorsUpdateTimeLimit",
+      "value": 3.0,
+      "server_value": 5.0,
+      "goal": "Spend less of each frame adding world actors while travelling, for smaller hitches.",
+      "visual_cost": "None expected. Distant objects may appear slightly later.",
+      "risk": "Fast flight could outrun loading; check for late collision.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "stream-priority-time",
+      "cvar": "s.PriorityAsyncLoadingExtraTime",
+      "value": 5.0,
+      "server_value": 15.0,
+      "goal": "Stop urgent loading from adding up to 15 ms to one frame.",
+      "visual_cost": "None expected. Nearby objects may appear slightly later.",
+      "risk": "World entry and fast travel could take longer.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "gc-interval",
+      "cvar": "gc.TimeBetweenPurgingPendingKillObjects",
+      "value": 60.0,
+      "server_value": 30.0,
+      "goal": "Run memory cleanup half as often, for fewer periodic hitches.",
+      "visual_cost": "None.",
+      "risk": "Uses more RAM between cleanups. Do not use on 16 GB shared-memory laptops before testing.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "volumetric-fog",
+      "cvar": "r.VolumetricFog",
+      "value": 0,
+      "server_value": 1,
+      "goal": "Remove a full-screen GPU pass.",
+      "visual_cost": "Fog loses light shafts and depth; haze looks flatter.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "volumetric-clouds",
+      "cvar": "r.VolumetricCloud",
+      "value": 0,
+      "server_value": 1,
+      "goal": "Remove cloud ray marching.",
+      "visual_cost": "Clouds disappear, leaving a plain sky.",
+      "risk": "Large visual change, so it is not in any profile.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "shadow-resolution",
+      "cvar": "r.Shadow.MaxResolution",
+      "value": 512,
+      "server_value": 1536,
+      "goal": "Less shadow rendering and memory.",
+      "visual_cost": "Shadow edges look blocky and soft.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "shadow-cascades",
+      "cvar": "r.Shadow.CSM.MaxCascades",
+      "value": 1,
+      "server_value": 2,
+      "goal": "Draw the world into fewer sun shadow maps.",
+      "visual_cost": "Sun shadows are blurrier and end closer to you.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "shadow-distance",
+      "cvar": "r.Shadow.DistanceScale",
+      "value": 0.6,
+      "server_value": 1.0,
+      "goal": "Fewer distant shadow casters.",
+      "visual_cost": "Shadows fade out closer to the camera.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "contact-shadows",
+      "cvar": "r.ContactShadows",
+      "value": 0,
+      "server_value": 1,
+      "goal": "Remove a screen-space shadow pass.",
+      "visual_cost": "Small shadows where objects touch are missing.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "capsule-shadows",
+      "cvar": "r.CapsuleShadows",
+      "value": 0,
+      "server_value": 1,
+      "goal": "Remove soft character shadow work.",
+      "visual_cost": "Characters and Pals lose soft indirect shadows.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "distance-field-ao",
+      "cvar": "r.DistanceFieldAO",
+      "value": 0,
+      "server_value": 1,
+      "goal": "Remove large-scale ambient occlusion.",
+      "visual_cost": "Areas under cliffs and trees look brighter and flatter.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "ambient-occlusion",
+      "cvar": "r.AmbientOcclusionLevels",
+      "value": 0,
+      "server_value": -1,
+      "goal": "Remove screen-space ambient occlusion.",
+      "visual_cost": "Corners and creases lose soft darkening.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "screen-reflections",
+      "cvar": "r.SSR.Quality",
+      "value": 0,
+      "server_value": 3,
+      "goal": "Remove screen-space reflections.",
+      "visual_cost": "Water and shiny surfaces reflect less.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "lumen-gi",
+      "cvar": "r.Lumen.DiffuseIndirect.Allow",
+      "value": 0,
+      "server_value": 0,
+      "goal": "Make sure Lumen lighting is off.",
+      "visual_cost": "Bounced light is gone, so caves and interiors look flatter.",
+      "risk": "No effect if the in-game preset already turns it off.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "lumen-reflections",
+      "cvar": "r.Lumen.Reflections.Allow",
+      "value": 0,
+      "server_value": 0,
+      "goal": "Make sure Lumen reflections are off.",
+      "visual_cost": "Reflections look simpler.",
+      "risk": "No effect if the in-game preset already turns it off.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "depth-of-field",
+      "cvar": "r.DepthOfFieldQuality",
+      "value": 0,
+      "server_value": 2,
+      "goal": "Remove a post-processing pass.",
+      "visual_cost": "No background blur.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "motion-blur",
+      "cvar": "r.MotionBlurQuality",
+      "value": 0,
+      "server_value": 4,
+      "goal": "Remove a post-processing pass.",
+      "visual_cost": "No motion blur.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "lens-flare",
+      "cvar": "r.LensFlareQuality",
+      "value": 0,
+      "server_value": 2,
+      "goal": "Remove a post-processing pass.",
+      "visual_cost": "No lens flares.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "refraction",
+      "cvar": "r.RefractionQuality",
+      "value": 0,
+      "server_value": 2,
+      "goal": "Cheaper water and glass.",
+      "visual_cost": "Water, glass and heat effects do not distort what is behind them.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "translucent-lighting",
+      "cvar": "r.TranslucencyLightingVolumeDim",
+      "value": 24,
+      "server_value": 64,
+      "goal": "Smaller lighting volume for effects and smoke.",
+      "visual_cost": "Smoke and spell effects are lit less precisely.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "texture-filtering",
+      "cvar": "r.MaxAnisotropy",
+      "value": 2,
+      "server_value": 8,
+      "goal": "Less texture bandwidth, which integrated GPUs share with the CPU.",
+      "visual_cost": "Ground textures blur sooner at shallow angles.",
+      "risk": "None known.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "foliage-density",
+      "cvar": "foliage.DensityScale",
+      "value": 0.6,
+      "server_value": 1.0,
+      "goal": "Fewer decorative plants to draw.",
+      "visual_cost": "Sparser grass and small plants.",
+      "risk": "Sparser grass can make targets easier to see; avoid in PvP.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "texture-pool",
+      "cvar": "r.Streaming.PoolSize",
+      "value": 1024,
+      "server_value": 0,
+      "goal": "Cap texture memory so a 16 GB shared-memory laptop does not page to disk.",
+      "visual_cost": "Textures may stay blurry, sometimes badly.",
+      "risk": "v1.0.5 fixed a low-resolution texture bug, so this could bring back the symptom. Not in any profile.",
+      "evidence": "hypothesis"
+    }
+  ]
+}

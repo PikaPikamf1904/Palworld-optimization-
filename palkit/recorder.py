@@ -1,0 +1,168 @@
+"""Capture runs: PresentMon and typeperf on Windows, MangoHud on SteamOS, REST for servers."""
+
+import base64
+import csv
+import datetime
+import json
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from . import captures, system
+
+ROOT = Path(__file__).resolve().parent.parent
+RESULTS = ROOT / "results"
+MANGOHUD_LOGS = ROOT / "mangohud-logs"
+MANGOHUD_CONF = ROOT / "mangohud.conf"
+
+
+class RecordError(RuntimeError):
+    """A capture could not be made."""
+
+
+def run_folder(scenario, arm):
+    for name in (scenario, arm):
+        if not name or any(c in name for c in '\\/:*?"<>|') or name.startswith("."):
+            raise RecordError(f"'{name}' cannot be used as a folder name")
+    folder = RESULTS / scenario / arm / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    folder.mkdir(parents=True)
+    return folder
+
+
+def save_meta(folder, arm, scenario, warmup, load_seconds=None, info=None):
+    meta = {"arm": arm, "scenario": scenario, "warmup": warmup, "load_seconds": load_seconds,
+            "recorded": datetime.datetime.now().isoformat(timespec="seconds"), "system": info or system.describe()}
+    (folder / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+
+def find_presentmon():
+    local = sorted((ROOT / "tools").glob("PresentMon*.exe"))
+    found = str(local[-1]) if local else shutil.which("PresentMon")
+    if not found:
+        raise RecordError(f"PresentMon was not found. Put the PresentMon x64 .exe in {ROOT / 'tools'}")
+    return found
+
+
+def presentmon_command(exe, output, seconds):
+    return [exe, "--process_name", system.GAME_PROCESS, "--output_file", str(output), "--timed", str(seconds),
+            "--terminate_after_timed", "--no_console_stats", "--session_name", "palkit", "--stop_existing_session"]
+
+
+def typeperf_command(pid, output, seconds):
+    return ["typeperf", r"\Processor Information(_Total)\% Processor Utility",
+            r"\Processor Information(_Total)\% Processor Performance", r"\Memory\Available MBytes",
+            r"\Process(Palworld-Win64-Shipping)\Working Set",
+            rf"\GPU Engine(pid_{pid}_*engtype_3D)\Utilization Percentage",
+            rf"\GPU Process Memory(pid_{pid}_*)\Shared Usage", rf"\GPU Process Memory(pid_{pid}_*)\Dedicated Usage",
+            "-si", "1", "-sc", str(seconds), "-f", "CSV", "-y", "-o", str(output)]
+
+
+def game_pid():
+    output = system._run(["tasklist", "/FI", f"IMAGENAME eq {system.GAME_PROCESS}", "/FO", "CSV", "/NH"])
+    for row in csv.reader(output.splitlines()):
+        if len(row) > 1 and row[0].lower() == system.GAME_PROCESS.lower():
+            return int(row[1])
+    raise RecordError("Palworld is not running")
+
+
+def record_windows(scenario, arm, seconds, delay, warmup, load_seconds=None):
+    exe, pid = find_presentmon(), game_pid()
+    info = system.describe()
+    folder = run_folder(scenario, arm)
+    print(f"Switch to the game now. Recording starts in {delay} s and lasts {seconds} s.")
+    time.sleep(delay)
+    print("\aRecording.")
+    counters = subprocess.Popen(typeperf_command(pid, folder / "counters.csv", seconds),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        done = subprocess.run(presentmon_command(exe, folder / "frames.csv", seconds),
+                              capture_output=True, text=True, timeout=seconds + 60, check=False)
+    finally:
+        try:
+            counters.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            counters.terminate()
+    if done.returncode != 0 or not (folder / "frames.csv").is_file():
+        shutil.rmtree(folder)
+        hint = " Run this window as administrator." if "access denied" in (done.stdout + done.stderr).lower() else ""
+        raise RecordError(f"PresentMon failed.{hint} {done.stderr.strip()[:300]}")
+    save_meta(folder, arm, scenario, warmup, load_seconds, info)
+    print("\aDone.")
+    return folder
+
+
+def import_log(path, scenario, arm, warmup=False, load_seconds=None):
+    """Copy an existing PresentMon or MangoHud CSV into the results tree."""
+    captures.read_frames(path)
+    folder = run_folder(scenario, arm)
+    shutil.copy2(path, folder / "frames.csv")
+    save_meta(folder, arm, scenario, warmup, load_seconds)
+    return folder
+
+
+def write_mangohud_config(seconds, autostart):
+    """Write a private MangoHud config and return the Steam launch options."""
+    MANGOHUD_LOGS.mkdir(exist_ok=True)
+    lines = [f"output_folder={MANGOHUD_LOGS}", f"log_duration={seconds}", "log_interval=0", "toggle_logging=Shift_L+F2",
+             "permit_upload=0", "fps", "frametime", "cpu_stats", "gpu_stats", "ram", "vram", "gpu_temp", "cpu_temp",
+             "procmem"]
+    if autostart:
+        lines.append(f"autostart_log={autostart}")
+    MANGOHUD_CONF.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return f'MANGOHUD_CONFIGFILE="{MANGOHUD_CONF}" mangohud %command%'
+
+
+def newest_mangohud_log(after=0.0):
+    logs = [p for p in MANGOHUD_LOGS.glob("*.csv") if not p.stem.endswith("_summary") and p.stat().st_mtime > after]
+    return max(logs, key=lambda p: p.stat().st_mtime) if logs else None
+
+
+def _get(url, password, timeout=5):
+    token = base64.b64encode(f"admin:{password}".encode()).decode()
+    request = urllib.request.Request(url, headers={"Authorization": f"Basic {token}"})
+    with urllib.request.urlopen(request, timeout=timeout) as reply:
+        return json.load(reply)
+
+
+def sample_server(url, password, seconds, output, interval=1.0, actors=True):
+    """Poll the REST API. Only counts are stored, never player names, ids or addresses."""
+    url = url.rstrip("/") + "/v1/api/"
+    fields = ["seconds", "fps", "frame_ms", "players", "bases", "actors", "base_pals", "wild_pals", "uptime"]
+    start = time.monotonic()
+    failures = written = 0
+    with open(output, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fields)
+        writer.writeheader()
+        while (elapsed := time.monotonic() - start) < seconds:
+            try:
+                data = _get(url + "metrics", password)
+                row = {"seconds": round(elapsed, 2), "fps": data["serverfps"], "frame_ms": data["serverframetime"],
+                       "players": data["currentplayernum"], "bases": data["basecampnum"], "uptime": data["uptime"]}
+                if actors and written % 10 == 0:
+                    try:
+                        units = [a.get("UnitType") for a in _get(url + "game-data", password)["ActorData"]]
+                        row.update(actors=len(units), base_pals=units.count("BaseCampPal"),
+                                   wild_pals=units.count("WildPal"))
+                    except urllib.error.HTTPError as error:
+                        if error.code == 401:
+                            raise
+                        actors = False
+                        print("game-data is off; start the server with -enable-gamedata-api to log Pal counts.")
+                writer.writerow(row)
+                written += 1
+            except urllib.error.HTTPError as error:
+                if error.code == 401:
+                    raise RecordError("the server rejected the admin password") from error
+                failures += 1
+            except (OSError, ValueError, KeyError):
+                failures += 1
+            time.sleep(max(0.0, start + (written + failures) * interval - time.monotonic()))
+    if not written:
+        raise RecordError(f"no samples from {url}; check RESTAPIEnabled=True and the port")
+    if failures:
+        print(f"{failures} sample(s) failed.", file=sys.stderr)
+    return written

@@ -1,0 +1,7 @@
+__pycache__/
+/results/
+/tools/
+/mangohud-logs/
+/mangohud.conf
+/server.csv
+PalAmmo-*.txt

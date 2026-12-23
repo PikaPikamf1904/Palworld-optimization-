@@ -1,0 +1,178 @@
+"""Find the game and describe the machine. Collects no names, serials or account ids."""
+
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from . import APP_ID
+
+IS_WINDOWS = sys.platform == "win32"
+GAME_PROCESS = "Palworld-Win64-Shipping.exe"
+
+
+def _run(command, timeout=30):
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout if done.returncode == 0 else ""
+
+
+def steam_roots():
+    if IS_WINDOWS:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+                yield Path(winreg.QueryValueEx(key, "SteamPath")[0])
+        except OSError:
+            pass
+        yield Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Steam"
+    else:
+        for name in (".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
+            yield Path.home() / name
+
+
+def find_library():
+    """Return the steamapps folder that holds Palworld, or None."""
+    for root in steam_roots():
+        libraries = [root]
+        listing = root / "steamapps" / "libraryfolders.vdf"
+        if listing.is_file():
+            text = listing.read_text(encoding="utf-8", errors="replace")
+            libraries += [Path(p.replace("\\\\", "\\")) for p in re.findall(r'"path"\s+"([^"]+)"', text)]
+        for library in libraries:
+            if (library / "steamapps" / f"appmanifest_{APP_ID}.acf").is_file():
+                return library / "steamapps"
+    return None
+
+
+def build_id(steamapps):
+    if steamapps is None:
+        return None
+    text = (steamapps / f"appmanifest_{APP_ID}.acf").read_text(encoding="utf-8", errors="replace")
+    match = re.search(r'"buildid"\s+"(\d+)"', text)
+    return match.group(1) if match else None
+
+
+def config_dir(steamapps=None):
+    """Folder holding the client's Engine.ini."""
+    if IS_WINDOWS:
+        return Path(os.environ["LOCALAPPDATA"]) / "Pal" / "Saved" / "Config" / "Windows"
+    steamapps = steamapps or find_library()
+    if steamapps is None:
+        return None
+    return (steamapps / "compatdata" / APP_ID / "pfx" / "drive_c" / "users" / "steamuser"
+            / "AppData" / "Local" / "Pal" / "Saved" / "Config" / "Windows")
+
+
+def ini_fingerprint(path):
+    """Hash of the settings in an ini file, ignoring order, case and comments."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    section, items = "", set()
+    for line in decode_ini(path.read_bytes()).splitlines():
+        line = line.strip().lower()
+        if line.startswith("["):
+            section = line
+        elif line and line[0] not in ";#":
+            items.add(section + line)
+    return hashlib.sha256("\n".join(sorted(items)).encode()).hexdigest()[:12]
+
+
+def decode_ini(raw):
+    return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+
+
+def game_settings(path):
+    """Display and quality lines from GameUserSettings.ini, to spot mismatched runs."""
+    path = Path(path)
+    if not path.is_file():
+        return {}
+    text = decode_ini(path.read_bytes())
+    wanted = re.compile(r"(resolution|quality|framerate|vsync|fullscreen|scal|dlss|fsr|xess|upscal|"
+                        r"antialias|distance|grass|shadow|texture|effect)", re.I)
+    found = {}
+    for line in text.splitlines():
+        key, equals, value = line.partition("=")
+        if equals and wanted.search(key) and len(value) < 80:
+            found[key.strip()] = value.strip()
+    return found
+
+
+def game_running():
+    if IS_WINDOWS:
+        return GAME_PROCESS.lower() in _run(["tasklist", "/FI", f"IMAGENAME eq {GAME_PROCESS}", "/NH"]).lower()
+    # Kernel names are cut at 15 characters, so match the full command line.
+    return bool(_run(["pgrep", "-f", GAME_PROCESS]).strip())
+
+
+def on_battery():
+    if IS_WINDOWS:
+        import ctypes
+        buffer = (ctypes.c_ubyte * 12)()
+        ok = ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(buffer))
+        return None if not ok or buffer[0] == 255 else buffer[0] == 0
+    states = []
+    for supply in Path("/sys/class/power_supply").glob("*"):
+        kind = supply / "type"
+        if kind.is_file() and kind.read_text().strip() == "Mains":
+            states.append((supply / "online").read_text().strip() == "0")
+    return all(states) if states else None
+
+
+def hardware():
+    info = {"os": platform.platform(), "logical_cpus": os.cpu_count()}
+    if IS_WINDOWS:
+        script = ("$c=Get-CimInstance Win32_Processor|Select -First 1;$o=Get-CimInstance Win32_OperatingSystem;"
+                  "$g=@(Get-CimInstance Win32_VideoController|%{$_.Name+' | driver '+$_.DriverVersion});"
+                  "$m=@(Get-CimInstance Win32_PhysicalMemory);"
+                  "@{cpu=$c.Name;os=$o.Caption+' '+$o.Version;gpu=$g;"
+                  "ram_gb=[math]::Round($o.TotalVisibleMemorySize/1MB,1);"
+                  "ram_modules=@($m|%{\"$($_.Capacity/1GB) GB @ $($_.ConfiguredClockSpeed)\"});"
+                  "power_plan=(powercfg /getactivescheme) -replace '.*\\((.*)\\).*','$1'}|ConvertTo-Json -Compress")
+        output = _run(["powershell", "-NoProfile", "-Command", script])
+        if output.strip():
+            info.update(json.loads(output))
+        return info
+    cpu = re.search(r"model name\s*:\s*(.+)", Path("/proc/cpuinfo").read_text())
+    memory = re.search(r"MemTotal:\s*(\d+)", Path("/proc/meminfo").read_text())
+    release = Path("/etc/os-release")
+    info["cpu"] = cpu.group(1) if cpu else None
+    info["ram_gb"] = round(int(memory.group(1)) / 1024 ** 2, 1) if memory else None
+    if release.is_file():
+        name = re.search(r'PRETTY_NAME="?([^"\n]+)', release.read_text())
+        version = re.search(r'^BUILD_ID="?([^"\n]+)', release.read_text(), re.M)
+        info["os"] = " ".join(m.group(1) for m in (name, version) if m) + " / " + platform.release()
+    info["gpu"] = []
+    for card in sorted(Path("/sys/class/drm").glob("card[0-9]")):
+        device = card / "device"
+        if (device / "vendor").is_file():
+            entry = f"{(device / 'vendor').read_text().strip()}:{(device / 'device').read_text().strip()}"
+            if (device / "mem_info_vram_total").is_file():
+                entry += f" {int((device / 'mem_info_vram_total').read_text()) / 1024 ** 3:.1f} GB VRAM"
+            info["gpu"].append(entry)
+    return info
+
+
+def proton_version(steamapps):
+    """Proton build used by the game's prefix, if any."""
+    path = steamapps / "compatdata" / APP_ID / "version" if steamapps else None
+    return path.read_text().strip() if path and path.is_file() else None
+
+
+def describe():
+    steamapps = find_library()
+    folder = config_dir(steamapps)
+    info = {"hardware": hardware(), "game_build_id": build_id(steamapps), "on_battery": on_battery()}
+    if not IS_WINDOWS:
+        info["proton"] = proton_version(steamapps)
+    if folder:
+        info["engine_ini_sha"] = ini_fingerprint(folder / "Engine.ini")
+        info["game_settings"] = game_settings(folder / "GameUserSettings.ini")
+    return info
