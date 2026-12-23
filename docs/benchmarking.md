@@ -105,7 +105,7 @@ If GPU use is near 100%, the graphics card is the limit and CPU settings will no
 
 The released game hides its console, so this needs UE4SS. Do it once per game version, not during benchmarks.
 
-**Already checked on 23 December 2026:** the Windows v1.1.1 dedicated server ran under Wine with UE4SS 3.0.1 and the probe. All 26 settings in `config/settings.json` read back as wanted. Before that, 24 of them had other values, so those settings exist and the file really changes them. The two Lumen settings were already 0. The game client itself is untested, and its graphics menu could still override something.
+**Already checked on 23 December 2026:** the Windows v1.1.1 dedicated server ran under Wine with UE4SS 3.0.1 and the probe. All 29 settings in `config/settings.json` read back as wanted. Before that, 27 of them had other values, so those settings exist and the file really changes them. The two Lumen settings were already 0. The game client itself is untested, and its graphics menu could still override something.
 
 1. Install UE4SS for Palworld and copy `mod/PalkitProbe` into its `Mods` folder.
 2. Apply a profile, load a world, wait a minute, and close the game.

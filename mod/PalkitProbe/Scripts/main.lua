@@ -29,6 +29,9 @@ local NAMES = {
     "r.TSR.History.UpdateQuality",
     "grass.CullDistanceScale",
     "r.VolumetricCloud.ViewRaySampleMaxCount",
+    "r.Streaming.AmortizeCPUToGPUCopy",
+    "r.Streaming.MaxNumTexturesToStreamPerFrame",
+    "r.PSOPrecaching",
 }
 
 local function report()

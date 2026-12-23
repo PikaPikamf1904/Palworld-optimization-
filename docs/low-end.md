@@ -83,7 +83,10 @@ Change these by hand, one at a time. The project does not change Windows, driver
 
 ## 4. Unverified experimental candidates
 
-None is in a profile. Test one at a time, after parts 2 and 3 are measured.
+None is in a profile for daily play. Test one at a time, after parts 2 and 3 are measured. The first two aim at hitches, not at average FPS:
+
+- `experiment-textures` (a small profile of its own): sends textures to the graphics chip one per frame instead of all at once. Integrated graphics share memory with the processor, so a burst of textures may cause a hitch. An Epic engineer says Fortnite uses these values on PCs with little memory (Static, S10). In Palworld: Hypothesis. Test with `.\palkit session textures --arms vanilla,experiment-textures`.
+- `shader-precache`: prepares shaders before they are first drawn. The server build has this switched off (Runtime, S8). Epic calls it experimental in this engine version and made it for DirectX 12 (Static, S11), so put `-dx12` in the launch options for the *whole* test: `.\palkit session shaders --arms vanilla,shader-precache` (Hypothesis).
 
 - `tsr-quality`: cheaper TSR, which may shimmer on thin moving detail. The in-game quality may already do this (Hypothesis; S7).
 - `grass-distance`: grass ends closer to you. Targets are easier to see at range, so avoid it in PvP (Hypothesis; S7).

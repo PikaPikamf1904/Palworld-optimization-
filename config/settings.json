@@ -40,6 +40,13 @@
         "stream-actor-budget",
         "stream-priority-time"
       ]
+    },
+    "experiment-textures": {
+      "description": "Experiment, not for daily play: sends textures to the graphics chip a few at a time.",
+      "settings": [
+        "texture-upload-spread",
+        "texture-upload-limit"
+      ]
     }
   },
   "settings": [
@@ -301,6 +308,36 @@
       "goal": "Cheaper clouds without removing them.",
       "visual_cost": "Clouds look grainier, mostly near the horizon.",
       "risk": "The game may not use this limit. Not in any profile.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "texture-upload-spread",
+      "cvar": "r.Streaming.AmortizeCPUToGPUCopy",
+      "value": 1,
+      "server_value": 0,
+      "goal": "Copy textures to the graphics chip over several frames instead of all at once, for smaller hitches. Needs texture-upload-limit.",
+      "visual_cost": "Some textures turn sharp a moment later.",
+      "risk": "Textures may stay blurry longer when you travel fast. Only in the experiment-textures profile.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "texture-upload-limit",
+      "cvar": "r.Streaming.MaxNumTexturesToStreamPerFrame",
+      "value": 1,
+      "server_value": 0,
+      "goal": "At most one texture per frame. Epic uses this value in Fortnite on PCs with little memory. Does nothing without texture-upload-spread.",
+      "visual_cost": "Some textures turn sharp a moment later.",
+      "risk": "Textures may stay blurry longer when you travel fast. Only in the experiment-textures profile.",
+      "evidence": "hypothesis"
+    },
+    {
+      "id": "shader-precache",
+      "cvar": "r.PSOPrecaching",
+      "value": 1,
+      "server_value": 0,
+      "goal": "Prepare shaders before they are first drawn, for fewer hitches in new places. Test it with the game's DirectX 12 launch option.",
+      "visual_cost": "None expected.",
+      "risk": "New and experimental in this engine version. Uses more memory and processor time while loading. Not in any profile.",
       "evidence": "hypothesis"
     }
   ]
