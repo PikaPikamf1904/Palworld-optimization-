@@ -27,7 +27,7 @@ try:
         system,
         ui,
     )
-except (ImportError, SyntaxError) as error:
+except (ImportError, SyntaxError, AttributeError) as error:
     sys.exit(f"Error: this copy of palkit is incomplete or damaged. Extract the whole package again. ({error})")
 
 
@@ -396,6 +396,11 @@ def main(argv=None):
         return 130
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(f"Error: {error}{ADVICE.get(getattr(error, 'errno', None), '')}", file=sys.stderr)
+        return 1
+    except AttributeError as error:
+        if not str(error).startswith("module 'palkit."):
+            raise
+        print(f"Error: this copy of palkit is incomplete or damaged. Extract the whole package again. ({error})", file=sys.stderr)
         return 1
     return 0
 

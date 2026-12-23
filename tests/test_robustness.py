@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -203,19 +204,35 @@ class CommandLine(Folder):
         self.assertIn("low-end", done.stdout)
 
     def test_an_incomplete_package_says_so(self):
-        for missing in ("palkit/stats.py", "palkit/ui.py", "config/settings.json"):
+        for missing, command in (("palkit/stats.py", "list"), ("palkit/ui.py", "list"), ("config/settings.json", "list"),
+                                 ("palkit/system.py", "info"), ("palkit/profiles.py", "status")):
             with self.subTest(missing=missing):
                 kit = self.dir / missing.replace("/", "-")
                 for name in ("palkit", "config"):
                     shutil.copytree(ROOT / name, kit / name, ignore=shutil.ignore_patterns("__pycache__"))
-                (kit / missing).unlink()
+                if command == "list":
+                    (kit / missing).unlink()
+                else:  # A full disk leaves empty files, which are valid Python.
+                    (kit / missing).write_text("")
                 # The packaged Python always finds its own palkit, so name the copy to start.
-                start = (f"import runpy, sys; sys.path.insert(0, {str(kit)!r}); sys.argv = ['palkit', 'list']; "
+                start = (f"import runpy, sys; sys.path.insert(0, {str(kit)!r}); sys.argv = ['palkit', {command!r}]; "
                          "runpy.run_module('palkit', run_name='__main__')")
                 done = subprocess.run([sys.executable, "-B", "-c", start], cwd=kit, capture_output=True, text=True, timeout=60)
                 self.assertEqual(done.returncode, 1)
                 self.assertNotIn("Traceback", done.stderr)
                 self.assertRegex(done.stderr, "Extract the whole (palkit )?package again")
+
+
+    def test_bundles_made_at_the_same_moment_are_all_whole(self):
+        target = self.dir / "same.zip"
+        made = [subprocess.Popen([sys.executable, "-B", "-m", "palkit", "bundle", "--output", str(target)], cwd=str(ROOT),
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for _ in range(3)]
+        for process in made:
+            output = process.communicate(timeout=60)[0]
+            self.assertEqual(process.returncode, 0, output)
+        with zipfile.ZipFile(target) as archive:
+            self.assertIsNone(archive.testzip())
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["same.zip"])
 
 
 class Parsers(Folder):

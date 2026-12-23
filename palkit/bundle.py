@@ -3,6 +3,7 @@
 import datetime
 import getpass
 import json
+import os
 import platform
 import re
 import zipfile
@@ -59,7 +60,7 @@ def _texts():
 def create(target=None):
     """Write the bundle and return its path."""
     target = Path(target or recorder.ROOT / f"palkit-bundle-{datetime.datetime.now():%Y%m%d-%H%M%S}.zip")
-    part = target.with_name(target.name + ".part")
+    part = target.with_name(f"{target.name}.{os.getpid()}.part")  # Two bundles at once must not share it.
     try:
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as archive:
             for name, text in _texts():

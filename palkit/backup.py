@@ -87,7 +87,10 @@ def backup(source=None, target=None):
     if shutil.disk_usage(target).free < size * 1.2 + 200 * 1024 ** 2:
         raise BackupError(f"not enough disk space to copy {size / 1024 ** 3:.1f} GB of saves")
     folder = target / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    shutil.copytree(source, folder)
+    try:
+        shutil.copytree(source, folder)
+    except FileExistsError as error:
+        raise BackupError("another backup is being made right now. Wait until it is done, then try again") from error
     if _hashes(folder) != files:
         raise BackupError(f"the copy in {folder} does not match the saves; do not rely on it")
     # Written last: a folder without it is an unfinished backup.
