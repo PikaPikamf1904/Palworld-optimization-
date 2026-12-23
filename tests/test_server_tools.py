@@ -406,5 +406,120 @@ class CollectionProbe(unittest.TestCase):
                 gcprobe.probe_offsets(binary, {"enter": (0x9000, 0x55)})
 
 
+LUA = shutil.which("lua5.4") or shutil.which("lua")
+
+# A stand-in for UE4SS and the game. Arguments: mod script, scenario, path of off.txt.
+FAKE_GAME = r"""
+local script, scenario, off_file = ...
+local loop, calls, scans = nil, 0, 0
+local function named(text) return { ToString = function() return text end } end
+local function source(number, kind, owner)
+    local c = { on = true }
+    function c:IsValid() return true end
+    function c:GetFName() return named("WorldPartitionStreamingSource_" .. kind) end
+    function c:GetOuter()
+        return { IsValid = function() return true end,
+                 GetClass = function() return { GetFName = function() return named(owner) end } end }
+    end
+    function c:IsStreamingSourceEnabled() return self.on end
+    function c:DisableStreamingSource()
+        calls = calls + 1
+        self.on = false
+        if scenario == "error-half-way" and number == 3 then error("boom") end
+    end
+    function c:EnableStreamingSource()
+        calls = calls + 1
+        if scenario == "error-half-way" and number == 1 then error("stuck") end
+        self.on = true
+    end
+    return c
+end
+local all = {}
+for n = 1, 5 do all[n] = source(n, "FarMountain", "BP_BuildObject_PalBoxV2_C") end
+all[6] = source(6, "Default", "BP_BuildObject_PalBoxV2_C")
+all[7] = source(7, "FarMountain", "BP_SomethingElse_C")
+local world = { IsValid = function() return true end }
+function StaticFindObject(path)
+    if path:find("KismetSystemLibrary") then
+        return { IsValid = function() return true end,
+                 IsDedicatedServer = function() return scenario ~= "client" end }
+    end
+    return { IsValid = function() return true end, GetDisplayVersion = function()
+        return named(scenario == "new-version" and "v9.9.9.1" or "v1.1.1.106792") end }
+end
+function FindFirstOf() return world end
+function FindAllOf() scans = scans + 1; return all end
+function LoopAsync(_, fn) loop = fn end
+function ExecuteInGameThread(fn) fn() end
+dofile(script)
+
+local function off(present)
+    if present then io.open(off_file, "w"):close() else os.remove(off_file) end
+end
+local function state()
+    local text = ""
+    for n = 1, 7 do text = text .. (all[n].on and "1" or "0") end
+    return text
+end
+local stopped = false
+local function run(ticks) for _ = 1, ticks do if not stopped then stopped = loop() end end end
+local function report(label) print(string.format("RESULT %s %s calls=%d scans=%d stopped=%s",
+    label, state(), calls, scans, tostring(stopped))) end
+
+if scenario == "off-while-waiting" then
+    off(true); run(40); report("off")
+    off(false); run(1); report("on")
+else
+    run(3); report("scanned")
+    off(true); run(1); report("off")
+    off(false); run(1); report("on")
+end
+"""
+
+
+@unittest.skipUnless(LUA, "Lua is not installed")
+class FarSourcesMod(Temp):
+    MOD = Path(__file__).resolve().parents[1] / "mod" / "PalkitFarSources" / "Scripts" / "main.lua"
+
+    def play(self, scenario):
+        with tempfile.TemporaryDirectory() as folder:
+            scripts = Path(folder) / "Scripts"
+            scripts.mkdir()
+            shutil.copy(self.MOD, scripts / "main.lua")
+            (Path(folder) / "harness.lua").write_text(FAKE_GAME, encoding="utf-8")
+            done = subprocess.run([LUA, str(Path(folder) / "harness.lua"), str(scripts / "main.lua"), scenario,
+                                   str(Path(folder) / "off.txt")], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        results = {line.split()[1]: line.split()[2:] for line in done.stdout.splitlines() if line.startswith("RESULT")}
+        return results, done.stdout
+
+    def test_only_far_sources_on_pal_boxes_change_and_off_txt_restores_them(self):
+        results, _ = self.play("normal")
+        self.assertEqual(results["scanned"][0], "0000011")
+        self.assertEqual(results["off"][0], "1111111")
+        self.assertEqual(results["on"][0], "0000011")
+
+    def test_an_error_half_way_restores_what_was_changed_and_stops(self):
+        results, out = self.play("error-half-way")
+        # Sources 1-3 were touched. Source 1 also refuses to switch back, which must not stop 2 and 3.
+        self.assertEqual(results["scanned"][0], "0111111")
+        self.assertIn("could not be restored", out)
+        self.assertIn("giving up", out)
+        self.assertEqual(results["on"][0], "0111111")
+        self.assertEqual(results["on"][-1], "stopped=true")
+
+    def test_off_txt_while_waiting_means_nothing_is_touched(self):
+        results, out = self.play("off-while-waiting")
+        self.assertEqual(results["off"], ["1111111", "calls=0", "scans=0", "stopped=false"])
+        self.assertIn("nothing changed", out)
+        self.assertEqual(results["on"][0], "0000011")
+
+    def test_a_client_or_an_untested_version_is_left_alone(self):
+        for scenario in ("client", "new-version"):
+            results, out = self.play(scenario)
+            self.assertIn("not active", out)
+            self.assertEqual(results["on"][:3], ["1111111", "calls=0", "scans=0"], scenario)
+
+
 if __name__ == "__main__":
     unittest.main()
