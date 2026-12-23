@@ -18,7 +18,6 @@ Tools and settings profiles for testing Palworld v1.1.1 performance. No client b
 - `mod/PalkitFarSources/`: experimental server script, off by default and not in the packages.
 - `tools/server/`: Linux harness that measures the dedicated server. Works only on its own copies.
 - `packaging/build.py`: builds the Windows and Linux packages from the last commit.
-- `docs/multi-agent.md`: how work is split between agents, and the task cards.
 
 ## Hard rules
 

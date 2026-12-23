@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import palkit
 
-CONTENT = ("config", "diagnostics", "docs", "mod/PalkitProbe", "palkit", "README.md", "INSTALL.md", "THIRD_PARTY.md")
+CONTENT = ("LICENSE", "config", "diagnostics", "docs", "mod/PalkitProbe", "palkit", "README.md", "INSTALL.md", "THIRD_PARTY.md")
 # Notes for people who work on the kit. They stay in the repository.
-DEVELOPER = ("docs/linux-capture-evidence.md", "docs/multi-agent.md", "docs/native-research.md")
+DEVELOPER = ("docs/linux-capture-evidence.md", "docs/native-research.md")
 SCRIPTS = {"windows": ("Start-Here.cmd", "palkit.cmd"), "linux": ("palkit.sh",)}
 # Hash published in https://www.python.org/ftp/python/index-windows.json
 PYTHON = ("https://www.python.org/ftp/python/3.13.17/python-3.13.17-embeddable-amd64.zip",
@@ -124,7 +124,6 @@ def build(cache, output):
         files = committed([*CONTENT, *scripts])
         for name in DEVELOPER:
             del files[name]
-        files["LICENSE-PROPOSED.txt"] = committed(["packaging/LICENSE-PROPOSED.txt"])["packaging/LICENSE-PROPOSED.txt"]
         if system == "windows":
             files |= windows_extras(cache)
         files["manifest.json"] = (json.dumps(manifest(system, commit), indent=2) + "\n").encode()

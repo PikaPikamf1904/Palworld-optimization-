@@ -2,10 +2,9 @@
 
 Linux only, Python 3.9+, standard library. Results and method: `docs/server-performance.md`.
 
-> **Warning: `synthetic.py` changes the memory of a running test server.** It only does so to a
-> process the harness started itself, from a disposable copy. **Never use it on a live or public
-> server.** It is not a mod or an optimisation, and it is not in the release packages (nothing in
-> this folder is).
+The published results also used two tools that write into a running test server's memory: synthetic
+test loads that make Pals work without a player, and a timer for garbage-collection pauses. **They are
+not published.** Without them this harness measures a world where no Pals are working.
 
 **It only ever writes to copies it made itself** (marked `.palbench-disposable.json`). The clean
 install and your worlds are read, never written. Large game files are hard-linked; everything the
@@ -31,12 +30,8 @@ can run as its own user and its memory can be read. Use one measured server at a
 | `plans/` | `loaded-ab.json`, `config-ab.json` (the two published series), `empty.json` |
 | `palsrv.py` | make, configure, start and stop a disposable server |
 | `sampler.py` | per-tick interval and CPU time, memory, garbage-collection ticks |
-| `gcprobe.py` | times each garbage-collection pause at the engine's own function (needs root and tracefs) |
 | `mem.py` | live console variables, frame counter, count of live game objects |
-| `synthetic.py` | **synthetic** test loads that change the running test process (see the file) |
 | `profile.py` | `perf` sampling with names recovered from the live process |
 | `build_cvindex.py` | rebuild the variable index after a game update (needs `capstone`, `pyelftools`) |
 
-`cvindex-*.json`, the patch in `synthetic.py` and the probe addresses in `gcprobe.py` belong to one
-server build. After a game update the harness refuses to patch or probe, and unverifiable overrides
-fail the run.
+`cvindex-*.json` belongs to one server build. After a game update, unverifiable overrides fail the run.

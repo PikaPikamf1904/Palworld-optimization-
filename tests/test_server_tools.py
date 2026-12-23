@@ -21,8 +21,6 @@ if LINUX:
     import mem
     import palsrv
     import sampler
-    import synthetic
-    import gcprobe
 
 SETTINGS = ("[/Script/Pal.PalGameWorldSettings]\nOptionSettings=(ExpRate=1.000000,ServerName=\"A, b\","
             "AdminPassword=\"\",RESTAPIEnabled=False,RESTAPIPort=8212,CrossplayPlatforms=(Steam,Xbox),BaseCampWorkerMaxNum=15)\n")
@@ -320,23 +318,6 @@ class MemoryReading(unittest.TestCase):
 
 
 @unittest.skipUnless(LINUX, "the server harness is Linux only")
-class SyntheticChanges(unittest.TestCase):
-    """Refusals happen before the process is opened: pid -1 would fail differently."""
-
-    def refused(self, build, names):
-        with mock.patch.object(synthetic, "build_id", return_value=build):
-            with self.assertRaises(RuntimeError):
-                synthetic.apply(-1, "unused", names)
-
-    def test_unknown_server_build_is_left_alone(self):
-        self.refused("0000", ["spawn-base-workers"])
-        self.refused("0000", ["no-far-mountain-sources"])
-
-    def test_unknown_change_is_refused(self):
-        self.refused(next(iter(synthetic.PATCHES)), ["no-such-change"])
-
-
-@unittest.skipUnless(LINUX, "the server harness is Linux only")
 class LongRun(unittest.TestCase):
     def test_one_row_per_window_is_written_even_without_any_collection(self):
         import argparse
@@ -368,42 +349,6 @@ class LongRun(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual((rows[0]["pal_characters"], rows[1]["pal_characters"]), ("2", ""))
         self.assertEqual(rows[0]["gc_tick_ms"], "")
-
-
-@unittest.skipUnless(LINUX, "the server harness is Linux only")
-class CollectionProbe(unittest.TestCase):
-    LINE = " GameThread-42 [002] ..... %s: %s: (0x1)\n"
-
-    def test_pauses_are_built_from_complete_collections_of_one_thread(self):
-        text = "# tracer: nop\n" + "".join(self.LINE % (at, name) for at, name in [
-            ("5.000", "marked"), ("5.001", "leave"),  # began before tracing
-            ("10.000", "enter"), ("10.010", "mark"), ("10.080", "marked"), ("10.100", "leave")])
-        text += " Other-43 [001] ..... 10.050: enter: (0x1)\n"
-        found = gcprobe.pauses(gcprobe.parse_trace(text, 42))
-        self.assertEqual(len(found), 1)
-        self.assertAlmostEqual(found[0]["ms"], 100.0, places=3)
-        self.assertAlmostEqual(found[0]["mark_ms"], 70.0, places=3)
-
-    def test_every_interval_is_measured_equally_often_in_a_repeatable_order(self):
-        order = gcprobe.schedule([30.0, 120.0], 4, seed=1)
-        self.assertEqual(sorted(order), [30.0] * 4 + [120.0] * 4)
-        self.assertEqual(order, gcprobe.schedule([30.0, 120.0], 4, seed=1))
-
-    def test_probes_are_refused_when_the_bytes_are_not_the_expected_instruction(self):
-        header = bytearray(64 + 56 + 16)
-        header[:5] = b"\x7fELF\x02"
-        struct.pack_into("<Q", header, 32, 64)
-        struct.pack_into("<HH", header, 54, 56, 1)
-        struct.pack_into("<IIQQQQ", header, 64, 1, 5, 120, 0x1000, 0x1000, 16)
-        header[120] = 0x55
-        with tempfile.TemporaryDirectory() as folder:
-            binary = Path(folder) / "server"
-            binary.write_bytes(header)
-            self.assertEqual(gcprobe.probe_offsets(binary, {"enter": (0x1000, 0x55)}), {"enter": 120})
-            with self.assertRaises(RuntimeError):
-                gcprobe.probe_offsets(binary, {"leave": (0x1001, 0xC3)})
-            with self.assertRaises(RuntimeError):
-                gcprobe.probe_offsets(binary, {"enter": (0x9000, 0x55)})
 
 
 LUA = shutil.which("lua5.4") or shutil.which("lua")

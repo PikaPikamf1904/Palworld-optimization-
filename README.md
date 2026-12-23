@@ -2,7 +2,9 @@
 
 Tools for finding out what makes Palworld slow, and settings profiles that can be undone completely. Built against v1.1.1.
 
-**No client benchmark has been run yet.** Every setting here is a hypothesis until a report in `results/` says otherwise.
+**No client benchmark has been run yet.** Every setting here is a hypothesis until a report in `results/` says otherwise. No FPS gain is claimed.
+
+**GeForce NOW:** the game runs on NVIDIA's computers, so palkit cannot measure it or change its settings. Use palkit on a PC or Steam Machine that runs the game itself.
 
 **Start here:** [install](INSTALL.md), then double-click `Start-Here.cmd` (Windows) or run `./palkit.sh` (Linux) for a menu.
 

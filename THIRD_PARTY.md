@@ -1,5 +1,7 @@
 # Third-party software
 
+This project's own code is under the MIT licence (`LICENSE`). The software below keeps its own licence.
+
 ## Included in the Windows package
 
 | Software | Version | Licence | Where | Changes |

@@ -30,7 +30,6 @@ sys.path.insert(0, str(HERE))
 import mem  # noqa: E402
 import palsrv  # noqa: E402
 import sampler  # noqa: E402
-import synthetic  # noqa: E402
 from palkit.stats import ALPHA, MIN_EFFECT, MIN_RUNS, permutation_p  # noqa: E402
 
 DEFAULT_INDEX = HERE / "cvindex-1.1.1.106792.json"
@@ -42,8 +41,8 @@ METRICS = {
     "over_25ms_per_min": False, "over_50ms_per_min": False, "rss_mb": False, "rss_mb_per_min": False,
     "startup_s": False, "save_stall_ms": False, "gc_tick_ms": False, "gc_per_min": False,
 }
-ARM_KEYS = {"description", "cvars", "world_settings", "args", "env", "sections", "world", "synthetic"}
-SETTLE_S = 5.0  # after the REST API answers, before any synthetic patch
+ARM_KEYS = {"description", "cvars", "world_settings", "args", "env", "sections", "world"}
+SETTLE_S = 5.0  # after the REST API answers
 
 
 def load_plan(path):
@@ -83,7 +82,6 @@ def merged(plan, name):
     for key in ("cvars", "world_settings", "env", "sections"):
         result[key] = {**plan.get(key, {}), **arm.get(key, {})}
     result["args"] = list(plan.get("args", [])) + list(arm.get("args", []))
-    result["synthetic"] = arm.get("synthetic", plan.get("synthetic", []))
     return result
 
 
@@ -151,8 +149,6 @@ def launched(plan, name, out, options, record):
         record["startup_s"] = server.wait_ready(plan.get("ready_timeout", 120))
         process = mem.Process(server.pid)
         time.sleep(min(SETTLE_S, options.warmup))
-        if spec["synthetic"]:
-            record["synthetic_changes"] = synthetic.apply(server.pid, root / palsrv.BINARY, spec["synthetic"])
         time.sleep(max(0.0, options.warmup - SETTLE_S))
         record["game_version"] = server.rest("info").get("version")
         index = json.loads(Path(plan.get("cvindex", DEFAULT_INDEX)).read_text(encoding="utf-8"))
@@ -164,8 +160,6 @@ def launched(plan, name, out, options, record):
             raise RuntimeError(f"override not in effect (wanted, live): {wrong}")
         record["command_line"] = Path(f"/proc/{server.pid}/cmdline").read_bytes().decode().split("\0")[1:-1]
         record["census"] = None if options.no_census else mem.census(process)
-        if "spawn-base-workers" in spec["synthetic"] and record["census"] and not record["census"]["pal_characters"]:
-            raise RuntimeError("synthetic patch applied but no Pals spawned; is there a base with workers?")
         yield server, process
     finally:
         if process:

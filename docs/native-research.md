@@ -111,7 +111,7 @@ vanilla / UE4SS-alone / UE4SS-plus-mod runs. Without that trace, a C++ mod has n
 ## Memory safety
 
 No native code was written, so there is nothing to run under AddressSanitizer or UBSan. The only
-in-memory changes are the two synthetic test loads in `tools/server/synthetic.py`, and the interval
-and probes of `tools/server/gcprobe.py`. They act on a
+in-memory changes were two synthetic test loads, and the interval
+and probes of a pause timer. Those tools are not published. They acted on a
 disposable server the harness started, check the server build and the original bytes first, and
-are not a mod or an optimisation.
+were not a mod or an optimisation.

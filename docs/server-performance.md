@@ -27,8 +27,8 @@ With nobody online, the server loads the bases but **never spawns the base worke
 | 65 m or more, or nobody online | 10 s, "simple" update, drops merged |
 
 So an idle server's numbers say little about a server people are playing on. To measure working
-Pals at all, the harness can skip that one check in a **disposable** test server (synthetic, see
-`tools/server/synthetic.py`, source repository only). The Pals then spawn with AI and do base work (approach, work, wait).
+Pals at all, a test tool skipped that one check in a **disposable** test server (synthetic; the tool
+is not published). The Pals then spawn with AI and do base work (approach, work, wait).
 It resembles "a player visited each base once and left". That real bases behave like this after a
 visit is a **Hypothesis**.
 
@@ -124,7 +124,7 @@ not a recommendation.
 
 ## 5a. The garbage-collection pause, measured directly
 
-`tools/server/gcprobe.py` (source repository only) puts kernel breakpoints on the engine's collect function, so each pause is
+A test tool that is not published put kernel breakpoints on the engine's collect function, so each pause is
 timed at its own start and end. Heavy synthetic world, 2 cores, **Runtime**. Main metric, chosen
 before the runs: **length of that call in ms**.
 
@@ -133,7 +133,7 @@ before the runs: **length of that call in ms**.
 | Series | Pause at 30 s, ms | Pause at 120 s, ms |
 |---|---|---|
 | 1 (96 probes; totals read about 25 ms high, probably from the probes) | 110, 109, 102, 118 (10 s: 120, 111, 131, 84) | 187, 129 |
-| 2 (`gcprobe.py`, 4 probes; the accurate one) | 69, 70 | 90, 77 |
+| 2 (4 probes; the accurate one) | 69, 70 | 90, 77 |
 
 In both series every 120 s pause was longer than every 30 s pause in the same server: +48 ms (44%)
 in series 1 and +14 ms (20%) in series 2. An exact test that keeps the two series apart gives
