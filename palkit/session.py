@@ -75,6 +75,7 @@ class Session:
 
     @classmethod
     def load(cls, scenario):
+        recorder.check_names(scenario)
         folder = recorder.RESULTS / scenario
         try:
             plan = json.loads((folder / STATE).read_text(encoding="utf-8"))
@@ -86,6 +87,7 @@ class Session:
     @staticmethod
     def set_aside(scenario):
         """Keep old results under another name instead of deleting them."""
+        recorder.check_names(scenario)
         folder = recorder.RESULTS / scenario
         if folder.is_dir():
             stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")

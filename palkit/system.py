@@ -190,8 +190,16 @@ def windows_game_pid():
 def game_running():
     if IS_WINDOWS:
         return windows_game_pid() is not None
-    # Kernel names are cut at 15 characters, so match the full command line.
-    return bool(_run(["pgrep", "-f", GAME_PROCESS]).strip())
+    # Kernel names are cut at 15 characters, so look at the command. Only its first word counts:
+    # Steam and Proton helpers, or a terminal, can mention the game's name later on.
+    for path in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            program = path.read_bytes().split(b"\0", 1)[0]
+        except OSError:
+            continue
+        if re.split(rb"[/\\]", program)[-1].lower() == GAME_PROCESS.lower().encode():
+            return True
+    return False
 
 
 def on_battery():

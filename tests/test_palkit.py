@@ -510,6 +510,12 @@ class SessionTest(Temp):
         self.assertEqual(code, 1)
         self.assertIn("three laps failed", pc.error)
 
+    def test_odd_names_are_refused(self):
+        for name in ("..", "a/b", ""):
+            for act in (session.Session.load, session.Session.set_aside):
+                with self.assertRaises(recorder.RecordError):
+                    act(name)
+
     def test_restart_keeps_old_results(self):
         self.play()
         self.assertEqual(self.play()[1], 1)
@@ -721,8 +727,18 @@ class SystemTest(Temp):
         with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system, "_run", return_value=listing) as run:
             self.assertTrue(system.game_running())
             self.assertIn("CSV", run.call_args[0][0])
-        with mock.patch.object(system, "_run", return_value="INFO: No tasks are running.\n"):
+        with mock.patch.object(system, "IS_WINDOWS", True), \
+                mock.patch.object(system, "_run", return_value="INFO: No tasks are running.\n"):
             self.assertIsNone(system.windows_game_pid())
+
+    @unittest.skipUnless(Path("/proc/self/cmdline").exists(), "needs Linux")
+    def test_linux_game_is_found_by_its_own_command(self):
+        for command, expected in ((["sleep", "9"], False), (["S:\\common\\Palworld-Win64-Shipping.exe", "9"], True)):
+            with subprocess.Popen(command, executable=shutil.which("sleep")) as process:
+                time.sleep(0.1)
+                self.assertEqual(system.game_running(), expected)
+                process.kill()
+        self.assertFalse(system.game_running())
 
     def test_fingerprint_ignores_order_case_and_comments(self):
         a = self.write("a.ini", "; hi\n[S]\nA=1\nb=2\n")
