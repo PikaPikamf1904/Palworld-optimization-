@@ -98,6 +98,10 @@ def _section_lines(lines):
             yield index
 
 
+def _content(lines):
+    return [line.strip() for line in lines if line.strip()]
+
+
 def _same(a, b):
     try:
         return abs(float(a) - float(b)) < 1e-6
@@ -180,7 +184,11 @@ def remove(ini, cvars=None):
         if not any(line.strip() for line in lines[header + 1:end]):
             del lines[header:end]
     if ini.exists():
-        _write(ini, lines, newline, encoding)
+        original = ini.with_name(BACKUP_NAME)
+        if not state["applied"] and original.exists() and _content(_read(original)[0]) == _content(lines):
+            _replace(ini, original.read_bytes())  # Only blank lines differ, so restore the exact file.
+        else:
+            _write(ini, lines, newline, encoding)
     _save_state(ini, state)
     return kept
 

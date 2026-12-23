@@ -4,40 +4,46 @@ Tools for finding out what makes Palworld slow, and settings profiles that can b
 
 **No client benchmark has been run yet.** Every setting here is a hypothesis until a report in `results/` says otherwise.
 
+**Start here:** [install](INSTALL.md), then double-click `Start-Here.cmd` (Windows) or run `./palkit.sh` (Linux) for a menu.
+
 | Part | What it does |
 |---|---|
-| [`diagnostics/ammo`](diagnostics/ammo/README.md) | Finds the cause of the infinite-ammo bug. Read-only. |
-| [`palkit`](docs/benchmarking.md) | Records, compares and applies settings |
+| [`docs/benchmarking.md`](docs/benchmarking.md) | Measure, compare and apply settings |
+| [`diagnostics/ammo`](diagnostics/ammo/README.md) | 5-minute test for the infinite-ammo bug. Read-only. |
+| [`diagnostics/pc`](diagnostics/pc/README.md) | Read-only check of a Windows PC, with advice |
 | [`docs/low-end.md`](docs/low-end.md) | Intel Iris Xe laptops |
-| [`docs/steam-machine.md`](docs/steam-machine.md) | Steam Machine plan and first-day checklist |
+| [`docs/steam-machine.md`](docs/steam-machine.md) | Steam Machine plan, first-day checklist, troubleshooting |
+| [`docs/server-performance.md`](docs/server-performance.md) | Dedicated server measurements |
 | [`mod/PalkitProbe`](mod/PalkitProbe) | Optional UE4SS script that checks whether settings took effect |
 | [`docs/assessment.md`](docs/assessment.md) | Background research |
 
-## Quick start
+## Commands
 
-Needs Python 3.9 or newer and nothing else. On Windows: `winget install Python.Python.3.13`. SteamOS should already have it.
-
-Open a terminal in this folder. On SteamOS, use `./palkit.sh` in place of `.\palkit`.
+On Linux, use `./palkit.sh` in place of `.\palkit`.
 
 ```powershell
-.\palkit info                 show this PC and the Steam build number
+.\palkit check                look for anything that would spoil a benchmark
 .\palkit list                 show profiles and what each setting costs visually
 .\palkit apply low-end        apply a profile (close Palworld first)
 .\palkit apply low-end --skip foliage-density
 .\palkit status               show what is applied
 .\palkit remove               undo everything
+.\palkit session travel --arms vanilla,low-end
+.\palkit backup-saves         copy your saves and verify the copy
+.\palkit bundle               pack results into one .zip without private details
 ```
 
-Only `Engine.ini` is changed. Saves and game files are never touched. `palkit remove` is the way to undo changes. As a spare, the file as it was before the last fresh `apply` is kept beside it as `Engine.ini.palkit-backup`.
+Only `Engine.ini` is changed. Saves and game files are never written to. `palkit remove` undoes every change and restores the file exactly, unless you edited it in between.
 
 Do not use the UE4SS script on official servers: Pocketpair prohibits mods there and may ban accounts.
 
-## Tests
+## Development
+
+Needs Python 3.9 or newer and nothing else.
 
 ```sh
-python3 -m unittest discover -s tests
+python3 -m unittest discover -s tests    # PowerShell and Lua tests are skipped if those are missing
+python3 packaging/build.py               # packages in dist/, built from the last commit
 ```
 
-PowerShell and Lua tests are skipped when those programs are not installed.
-
-No third-party code or game files are included.
+[`AGENTS.md`](AGENTS.md) describes the rules for contributors and coding agents. Third-party software is listed in [`THIRD_PARTY.md`](THIRD_PARTY.md).

@@ -5,3 +5,7 @@ __pycache__/
 /mangohud.conf
 /server.csv
 PalAmmo-*.txt
+AmmoTest-*
+/dist/
+/save-backups/
+palkit-bundle-*.zip

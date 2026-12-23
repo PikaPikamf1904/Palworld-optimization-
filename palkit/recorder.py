@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import captures, system
+from . import captures, system, ui
 
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "results"
@@ -25,17 +25,25 @@ class RecordError(RuntimeError):
     """A capture could not be made."""
 
 
-def run_folder(scenario, arm):
-    for name in (scenario, arm):
-        if not name or any(c in name for c in '\\/:*?"<>|') or name.startswith("."):
+def check_names(*names):
+    for name in names:
+        if not name or any(c in name for c in '\\/:*?"<>|') or name[0] in ". " or name[-1] in ". ":
             raise RecordError(f"'{name}' cannot be used as a folder name")
-    folder = RESULTS / scenario / arm / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    folder.mkdir(parents=True)
-    return folder
 
 
-def save_meta(folder, arm, scenario, warmup, load_seconds=None, info=None):
-    meta = {"arm": arm, "scenario": scenario, "warmup": warmup, "load_seconds": load_seconds,
+def run_folder(scenario, arm):
+    check_names(scenario, arm)
+    while True:
+        folder = RESULTS / scenario / arm / datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        try:
+            folder.mkdir(parents=True)
+            return folder
+        except FileExistsError:
+            time.sleep(0.001)
+
+
+def save_meta(folder, arm, scenario, warmup, info=None, launch=None):
+    meta = {"arm": arm, "scenario": scenario, "warmup": warmup, "launch": launch,
             "recorded": datetime.datetime.now().isoformat(timespec="seconds"), "system": info or system.describe()}
     (folder / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
@@ -50,16 +58,42 @@ def find_presentmon():
 
 def presentmon_command(exe, output, seconds):
     return [exe, "--process_name", system.GAME_PROCESS, "--output_file", str(output), "--timed", str(seconds),
-            "--terminate_after_timed", "--no_console_stats", "--session_name", "palkit", "--stop_existing_session"]
+            "--terminate_after_timed", "--terminate_on_proc_exit", "--no_console_stats", "--session_name", "palkit", "--stop_existing_session"]
 
 
-def typeperf_command(pid, output, seconds):
-    return ["typeperf", r"\Processor Information(_Total)\% Processor Utility",
+def counter_paths(pid):
+    return [r"\Processor Information(_Total)\% Processor Utility",
             r"\Processor Information(_Total)\% Processor Performance", r"\Memory\Available MBytes",
             r"\Process(Palworld-Win64-Shipping)\Working Set",
+            r"\Thermal Zone Information(*)\% Passive Limit",
             rf"\GPU Engine(pid_{pid}_*engtype_3D)\Utilization Percentage",
-            rf"\GPU Process Memory(pid_{pid}_*)\Shared Usage", rf"\GPU Process Memory(pid_{pid}_*)\Dedicated Usage",
-            "-si", "1", "-sc", str(seconds), "-f", "CSV", "-y", "-o", str(output)]
+            rf"\GPU Process Memory(pid_{pid}_*)\Shared Usage", rf"\GPU Process Memory(pid_{pid}_*)\Dedicated Usage"]
+
+
+_checked_counters = {}
+
+
+def usable_counters(pid):
+    """Counters that exist on this PC. One bad path can stop typeperf from logging the others."""
+    if pid not in _checked_counters:
+        try:
+            started = [(path, subprocess.Popen(["typeperf", path, "-sc", "1"], stdout=subprocess.DEVNULL,
+                                               stderr=subprocess.DEVNULL)) for path in counter_paths(pid)]
+        except OSError:
+            started = []  # typeperf is missing; frames can still be recorded
+        good = []
+        for path, process in started:
+            try:
+                if process.wait(timeout=15) == 0:
+                    good.append(path)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        _checked_counters[pid] = good
+    return _checked_counters[pid]
+
+
+def typeperf_command(paths, output, seconds):
+    return ["typeperf", *paths, "-si", "1", "-sc", str(seconds), "-f", "CSV", "-y", "-o", str(output)]
 
 
 def strip_computer_name(path):
@@ -70,39 +104,47 @@ def strip_computer_name(path):
     path.write_bytes(re.sub(rb'"\\\\[^\\"]+\\', b'"\\\\', header) + newline + rest)
 
 
-def record_windows(scenario, arm, seconds, delay, warmup, load_seconds=None):
+def record_windows(scenario, arm, seconds, delay, warmup, info=None, launch=None):
     exe, pid = find_presentmon(), system.windows_game_pid()
     if pid is None:
         raise RecordError("Palworld is not running")
-    info = system.describe()
+    info = info or system.describe()
+    paths = usable_counters(pid)
     folder = run_folder(scenario, arm)
-    print(f"Switch to the game now. Recording starts in {delay} s and lasts {seconds} s.")
-    time.sleep(delay)
-    print("\aRecording.")
-    counters = subprocess.Popen(typeperf_command(pid, folder / "counters.csv", seconds),
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if delay:
+        print(f"Switch to the game now. Recording starts in {delay} s and lasts {seconds} s.")
+        time.sleep(delay)
+        ui.beep()
+    counters = subprocess.Popen(typeperf_command(paths, folder / "counters.csv", seconds),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if paths else None
     try:
         done = subprocess.run(presentmon_command(exe, folder / "frames.csv", seconds),
                               capture_output=True, text=True, timeout=seconds + 60, check=False)
     finally:
-        try:
-            counters.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            counters.terminate()
-            counters.wait()
+        if counters:
+            try:
+                counters.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                counters.terminate()
+                counters.wait()
     strip_computer_name(folder / "counters.csv")
     if done.returncode != 0 or not (folder / "frames.csv").is_file():
         shutil.rmtree(folder, ignore_errors=True)
         hint = " Run this window as administrator." if "access denied" in (done.stdout + done.stderr).lower() else ""
         raise RecordError(f"PresentMon failed.{hint} {done.stderr.strip()[:300]}")
-    save_meta(folder, arm, scenario, warmup, load_seconds, info)
+    covered = sum(captures.read_frames(folder / "frames.csv")["frames"]) / 1000
+    if covered < 0.9 * seconds:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise RecordError(f"only {covered:.0f} of {seconds} seconds were recorded")
+    save_meta(folder, arm, scenario, warmup, info, launch)
     if not (folder / "counters.csv").is_file() or not captures.read_counters(folder / "counters.csv"):
         print("Warning: no CPU, GPU or memory data for this run. Frame times were saved.")
-    print("\aDone.")
+    if delay:
+        ui.beep(2)
     return folder
 
 
-def import_log(path, scenario, arm, warmup=False, load_seconds=None):
+def import_log(path, scenario, arm, warmup=False, info=None, launch=None):
     """Copy an existing PresentMon or MangoHud CSV into the results tree."""
     captures.read_frames(path)
     data = Path(path).read_bytes()
@@ -111,7 +153,7 @@ def import_log(path, scenario, arm, warmup=False, load_seconds=None):
             raise RecordError(f"this log was already saved as {other.parent}")
     folder = run_folder(scenario, arm)
     shutil.copy2(path, folder / "frames.csv")
-    save_meta(folder, arm, scenario, warmup, load_seconds)
+    save_meta(folder, arm, scenario, warmup, info, launch)
     return folder
 
 
@@ -130,6 +172,24 @@ def write_mangohud_config(seconds, autostart):
 def newest_mangohud_log(after=0.0):
     logs = [p for p in MANGOHUD_LOGS.glob("*.csv") if not p.stem.endswith("_summary") and p.stat().st_mtime > after]
     return max(logs, key=lambda p: p.stat().st_mtime) if logs else None
+
+
+def finished_mangohud_log(after, quiet=3.0):
+    """Newest log started after `after` that has stopped growing, or None."""
+    log = newest_mangohud_log(after)
+    return log if log and time.time() - log.stat().st_mtime > quiet else None
+
+
+def check_mangohud_log(log, seconds):
+    """Refuse a log that is still being written, over a day old, or too short."""
+    age = time.time() - log.stat().st_mtime
+    if age <= 3:
+        raise RecordError("MangoHud is still recording. Try again when it has finished")
+    if age > 24 * 3600:
+        raise RecordError(f"the newest log, {log.name}, is over a day old. Use 'palkit import' if you want it")
+    covered = sum(captures.read_frames(log)["frames"]) / 1000
+    if covered < 0.9 * seconds:
+        raise RecordError(f"the log covers only {covered:.0f} of {seconds} seconds")
 
 
 def _get(url, password, timeout=5):

@@ -50,6 +50,14 @@ def read_frames(path):
     return _presentmon(header, table)
 
 
+def fade(samples):
+    """Mean of the last third as a share of the first third, or None if there is too little data."""
+    third = len(samples) // 3
+    if third < 5 or (start := statistics.fmean(samples[:third])) <= 0:
+        return None
+    return statistics.fmean(samples[-third:]) / start
+
+
 def _presentmon(header, table):
     column = header.index(next(name for name in FRAME_COLUMNS if name in header))
     # One game can own several swap chains; keep the busiest one.
@@ -98,6 +106,11 @@ def _mangohud(header, table):
             if values and max(values) > 0:
                 extra[key] = statistics.fmean(values)
                 extra[key + "_max"] = max(values)
+    for name, key in (("cpu_mhz", "cpu_speed_fade"), ("gpu_core_clock", "gpu_speed_fade")):
+        if name in header:
+            values = [v for r in table if (v := _number(r[header.index(name)])) is not None and v > 0]
+            if (change := fade(values)) is not None:
+                extra[key] = change
     return {"kind": "mangohud", "frames": frames, "extra": extra}
 
 
@@ -117,6 +130,10 @@ def read_counters(path):
         return {}
     header = [c.lower() for c in rows[0]]
     result = {}
+    limits = [v for i, name in enumerate(header) if name.endswith("% passive limit")
+              for r in rows[1:] if i < len(r) and (v := _number(r[i])) is not None and 0 < v <= 100]
+    if limits:
+        result["heat_limit_pct"] = min(limits)
     for key, (needle, scale) in groups.items():
         columns = [i for i, name in enumerate(header) if name.endswith(needle)]
         samples = []
@@ -128,6 +145,8 @@ def read_counters(path):
             result[key] = statistics.fmean(samples)
             result[key + ("_min" if key == "ram_available_gb" else "_max")] = (
                 min(samples) if key == "ram_available_gb" else max(samples))
+            if key == "cpu_performance_pct" and (change := fade(samples)) is not None:
+                result["cpu_speed_fade"] = change
     return result
 
 

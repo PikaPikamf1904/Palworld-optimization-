@@ -1,25 +1,31 @@
 # Benchmarking
 
-## Set up on Windows (once)
-
-1. Install Python: `winget install Python.Python.3.13`
-2. Download the PresentMon **x64 console .exe** from its [releases page](https://github.com/GameTechDev/PresentMon/releases) into a `tools` folder here.
-3. PresentMon needs permission to read frame data. Either open the terminal as administrator, or add your account to the "Performance Log Users" group and sign in again.
-
-## Set up on SteamOS (once)
-
-1. In Desktop Mode run `./palkit.sh steamos`.
-2. Paste the line it prints into Steam > Palworld > Properties > Launch options.
-3. Logging starts with **Left Shift + F2**. With no keyboard, use `./palkit.sh steamos --autostart 240` to start 240 seconds after launch.
-4. `session` asks questions in a terminal, so use Desktop Mode for it. In Gaming Mode, play first and save the newest log afterwards with `./palkit.sh record travel vanilla`, before changing any setting.
+Set up first: [INSTALL.md](../INSTALL.md).
 
 ## Run a benchmark
 
+Double-click `Start-Here.cmd` and choose **Benchmark a profile**, or type:
+
 ```powershell
-.\palkit session travel --arms vanilla,vanilla-plus --runs 5
+.\palkit session travel --arms vanilla,vanilla-plus
 ```
 
-It asks you to open and close the game at the right moments, applies and removes the settings, mixes the order of the runs, and writes `results/travel/report.md`. Two arms at 5 runs is 11 launches, roughly an hour.
+What it does without asking:
+
+1. Checks the PC and stops if something would spoil the test (battery power, no permission, damaged settings file).
+2. Copies your saves and verifies the copy.
+3. For each launch: applies the settings, starts the game through Steam, and removes the settings afterwards.
+4. Mixes the order, repeats a launch if the game crashes, and writes `results/travel/report.md`.
+
+What you do for each launch:
+
+1. Load your world and go to the start point.
+2. Press **F9** (one beep) and play the route. Two beeps mean it is recorded. Do this twice.
+3. Quit the game.
+
+Three beeps mean a recording failed; press F9 to repeat it. On Linux press **Left Shift + F2** instead. There are no beeps in the game; the terminal shows each finished recording.
+
+Two arms are 11 launches, **about 55 minutes**. Ctrl+C stops safely. `--resume` continues later, and the menu offers it too.
 
 An arm can be `vanilla`, `framework`, a profile, or a single setting from `.\palkit list`:
 
@@ -30,16 +36,34 @@ An arm can be `vanilla`, `framework`, a profile, or a single setting from `.\pal
 | C. What does one setting do? | `vanilla,stream-actor-budget` |
 | D. What does the whole profile do? | `vanilla,low-end` |
 
+Useful options: `--runs 4` (the minimum for a verdict), `--key F10`, `--no-launch` (start the game yourself).
+
 ## Fair runs
 
-- **Copy the `SaveGames` folder somewhere safe first.** The game autosaves, and a session loads the world many times. Use a world you do not mind changing, and restore your copy afterwards.
-- Use the same route: same start, path, mount and time of day.
-- Laptop: plugged in, same power mode, same surface. Wait two minutes between runs so it cools.
+- Use a world you do not mind changing. The game autosaves, and a session loads it many times.
+- Use the same route: same start, path, mount and time of day. About 60 seconds long.
+- Laptop: plugged in, same power mode, same surface. If the report says runs got slower over time, wait two minutes between launches.
 - Close browsers, overlays and downloads.
 - Turn off V-Sync, frame generation and every FPS limit, including one you normally play with. The game's default limit is 120.
-- The first run only warms the shader cache and is not counted. After a game or driver update, start again.
+- The first launch only warms the shader cache and is not counted. After a game or driver update, start again.
 
-Good scenarios: `travel` (fly one fixed 2-minute route), `small-base`, `large-base` (stand in one spot).
+Good scenarios: `travel` (fly one fixed route), `small-base`, `large-base` (stand in one spot).
+
+## How long is long enough?
+
+Two 60-second recordings per launch replace one of 120 seconds. In simulation that detects at least as many real differences in the same time, because the luck of a single lap averages out. **The noise levels below are assumptions, not measurements of Palworld.** The report shows the real noise of your PC in its "Smallest change you could see" column.
+
+Chance to detect a real 5% slowdown with 5 launches per arm (300 simulated comparisons each, so give or take 6 points):
+
+| Recordings per launch | Minutes per arm | Quiet PC: average FPS | Quiet PC: P99 | Noisy PC: average FPS | Noisy PC: P99 |
+|---|---|---|---|---|---|
+| 1 x 120 s | 22 | 99% | 86% | 65% | 58% |
+| 1 x 60 s | 18 | 98% | 76% | 60% | 46% |
+| **2 x 60 s** | **22** | **100%** | **94%** | **77%** | **61%** |
+| 1 x 30 s | 15 | 96% | 55% | 60% | 41% |
+| 3 x 40 s | 22 | 100% | 91% | 78% | 60% |
+
+Quiet: 1% variation between launches and between laps. Noisy: 2%. A launch costs about 2.5 minutes before recording starts, so shorter recordings save little and hide stutter differences. Fewer than 4 launches can never give a verdict. False alarms stayed at 1% to 7%, against a target of 5%.
 
 ## Reading the report
 
@@ -49,16 +73,17 @@ Good scenarios: `travel` (fly one fixed 2-minute route), `small-base`, `large-ba
 | P99 frame time | 99% of frames were faster than this |
 | Stutter | A frame at least twice as long as, and 8 ms above, the recent median |
 | Hitch | Any frame over 50 ms |
+| Smallest change you could see | Differences below this would probably be missed. More launches lower it. |
 | No clear difference | The change is under 2% or within normal variation |
-| Not enough runs | Fewer than 4 runs in an arm |
+| Not enough runs | Fewer than 4 launches in an arm |
 
-The "Read this first" section lists anything that makes the runs unfair, such as battery power, an FPS cap, heat or a changed game version.
+The "Read this first" section lists anything that makes the runs unfair: battery power, an FPS cap, heat, other busy programs, runs that got slower over time, or a changed game version. Crashes and repeated recordings are listed at the end.
 
 If GPU use is near 100%, the graphics card is the limit and CPU settings will not raise average FPS.
 
 ## Check that settings took effect
 
-Shipping builds hide the console, so this needs UE4SS. Do it once per game version, not during benchmarks.
+The released game hides its console, so this needs UE4SS. Do it once per game version, not during benchmarks.
 
 1. Install UE4SS for Palworld and copy `mod/PalkitProbe` into its `Mods` folder.
 2. Apply a profile, load a world, wait a minute, and close the game.
@@ -74,6 +99,10 @@ With `RESTAPIEnabled=True` and an admin password set:
 ```
 
 Start the server with `-enable-gamedata-api` to log how many Pals are active. Only counts are saved, never player names or addresses. Results from an empty server mean nothing.
+
+## Send results to someone
+
+`.\palkit bundle` makes one `.zip` with reports, frame data and a PC summary. It removes account names, PC names, Steam ids and addresses, and never contains saves. Look inside before posting it.
 
 ## Other captures
 

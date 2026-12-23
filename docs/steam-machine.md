@@ -15,7 +15,7 @@ Two things to watch: 16 GB RAM is the minimum rather than the recommended amount
 
 | Topic | What we know | Plan |
 |---|---|---|
-| Game under Proton | Steam rates Palworld Deck Verified | Use Steam's default Proton first; change it only for a specific fault |
+| Game under Proton | Steam's data rates Palworld Verified on Deck and on Steam Machine. Valve tested build 18990730 from July 2025, before v1.0. | Use Steam's default Proton first; change it only for a specific fault |
 | `Engine.ini` | Same file inside the Proton prefix; `palkit` finds it | Confirm on day one |
 | Shaders | Steam can pre-download compiled shaders | Leave shader pre-caching on; discard the first run |
 | Frame pacing | SteamOS has its own frame limiter | Compare the in-game cap with the SteamOS cap. Use one, not both. |
@@ -33,30 +33,30 @@ The `steam-machine` profile is the same as Vanilla+ for now. Settings will be ad
 - [ ] Install Palworld and let shader pre-caching finish.
 - [ ] **Before the first launch:** copy the `SaveGames` folder from your current PC to a USB drive, in case Steam Cloud syncs the wrong way.
 - [ ] Play 10 minutes. Note crashes, controller problems, sound, and sleep/wake.
-- [ ] Write down the SteamOS version, Proton version, output resolution and refresh rate.
+- [ ] Write down the output resolution and refresh rate.
 
-### 2. Set up the kit (15 min, Desktop Mode, keyboard connected)
+### 2. Set up the kit (10 min, Desktop Mode, keyboard connected)
 
-- [ ] Copy this folder to the home folder.
-- [ ] `python3 --version` shows 3.9 or newer.
-- [ ] `./palkit.sh info` shows a `game_build_id`, a `proton` version, and a GPU with about 8 GB VRAM.
-- [ ] `./palkit.sh steamos`, then paste the launch option into Steam.
-- [ ] Start the game, press Left Shift + F2, and check that a CSV appears in `mangohud-logs`.
-- [ ] If none appears in Gaming Mode, try Desktop Mode and note which one works.
+- [ ] Follow "SteamOS and Linux" in [INSTALL.md](../INSTALL.md).
+- [ ] `./palkit.sh check` has no FAIL lines.
+- [ ] `./palkit.sh info` shows a GPU with about 8 GB VRAM and a `proton` version.
+- [ ] Start the game, press Left Shift + F2, wait a minute, and check that a CSV appears in `mangohud-logs`.
+- [ ] If none appears, see Troubleshooting.
 
-### 3. Baseline (45 min)
+### 3. Baseline (50 min)
 
-- [ ] Copy `SaveGames` somewhere safe. The game autosaves during benchmarks.
-- [ ] Choose a 2-minute travel route and a fixed spot in your biggest base.
-- [ ] `./palkit.sh session travel --arms vanilla --runs 5`
-- [ ] `./palkit.sh session large-base --arms vanilla --runs 5`
+Your saves are copied and checked before each session starts.
+
+- [ ] Choose a 60-second travel route and a fixed spot in your biggest base.
+- [ ] `./palkit.sh session travel --arms vanilla` (6 launches)
+- [ ] `./palkit.sh session large-base --arms vanilla --runs 4` (5 launches)
 - [ ] Look at GPU use, VRAM and P99 frame time.
 
 ### 4. First comparison (1 hour)
 
-- [ ] `./palkit.sh session travel-compare --arms vanilla,steam-machine --runs 5`
+- [ ] `./palkit.sh session travel-compare --arms vanilla,steam-machine`
 - [ ] Watch for late-loading ground or buildings.
-- [ ] `./palkit.sh remove`, then `./palkit.sh status` says nothing is applied.
+- [ ] `./palkit.sh status` says nothing is applied.
 
 ### 5. Optional: UE4SS (30 min)
 
@@ -67,5 +67,17 @@ The `steam-machine` profile is the same as Vanilla+ for now. Settings will be ad
 
 ### Send back
 
-- The `results` folder and the output of `./palkit.sh info`
-- Anything that crashed or looked wrong, with the time it happened
+- [ ] `./palkit.sh bundle`, and send the `.zip` it makes
+- [ ] Anything that crashed or looked wrong, with the time it happened
+
+## Troubleshooting
+
+| Problem | Try |
+|---|---|
+| No CSV in Gaming Mode | Record in Desktop Mode. Or run `./palkit.sh steamos --autostart 240`, which starts recording 240 seconds after launch. |
+| No CSV anywhere | Run `mangohud vkcube` in Konsole and press Left Shift + F2 for a minute. If that makes a CSV, the launch option is wrong; if not, MangoHud is the problem. |
+| Game does not start with the launch option | Clear it. If the game then starts, report the MangoHud version from `mangohud --version`. |
+| Game does not start at all | Steam > Palworld > Properties > Compatibility: try the newest Proton, then Proton Experimental. Note which works. |
+| Settings seem to do nothing | `./palkit.sh status`. If a line shows a missing value, the game dropped it. |
+| Something broke after `apply` | Close the game, then `./palkit.sh remove`. |
+| Stutter only in the first minutes | Shaders are still compiling. Play the route once and measure again. |

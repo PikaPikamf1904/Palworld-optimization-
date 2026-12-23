@@ -8,6 +8,7 @@ import platform
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import APP_ID
@@ -71,6 +72,73 @@ def config_dir(steamapps=None):
             / "AppData" / "Local" / "Pal" / "Saved" / "Config" / "Windows")
 
 
+def save_dir():
+    """Folder holding the player's saves, or None."""
+    folder = config_dir()
+    return folder.parent.parent / "SaveGames" if folder and (folder.parent.parent / "SaveGames").is_dir() else None
+
+
+def crash_reports(since=0.0):
+    """Error messages from game crash reports newer than `since`. Paths and ids are left out."""
+    folder = config_dir()
+    found = []
+    for path in sorted((folder.parent.parent / "Crashes").glob("*/CrashContext.runtime-xml")) if folder else []:
+        if path.stat().st_mtime <= since:
+            continue
+        match = re.search(r"<ErrorMessage>(.*?)</ErrorMessage>", path.read_text(encoding="utf-8", errors="replace"), re.S)
+        text = re.sub(r"[A-Za-z]:\\[^\s\]]+", "(path)", match.group(1).strip()) if match else ""
+        found.append(text[:300] or "no message")
+    return found
+
+
+def launch_game():
+    """Ask Steam to start Palworld. Returns False if that is not possible."""
+    if IS_WINDOWS and windows_pid("steam.exe") is None:
+        return False  # Starting Steam from here would give it, and the game, administrator rights.
+    url = f"steam://rungameid/{APP_ID}"
+    try:
+        if IS_WINDOWS:
+            os.startfile(url)
+        else:
+            subprocess.Popen(["steam", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    except OSError:
+        return False
+    return True
+
+
+def background_load(seconds=1.0):
+    """Busiest other programs as [(name, percent of the whole CPU)]. Names only."""
+    cores = os.cpu_count() or 1
+    if IS_WINDOWS:
+        script = ("Get-CimInstance Win32_PerfFormattedData_PerfProc_Process|"
+                  "?{$_.Name -notin '_Total','Idle'}|sort PercentProcessorTime -Desc|select -First 12|"
+                  "%{$_.Name+','+$_.PercentProcessorTime}")
+        output = _run(["powershell", "-NoProfile", "-Command", script])
+        rows = [line.rsplit(",", 1) for line in output.splitlines() if "," in line]
+        usage = [(re.sub(r"#\d+$", "", name), float(value) / cores) for name, value in rows if value.isdigit()]
+    else:
+        def sample():
+            result = {}
+            for path in Path("/proc").glob("[0-9]*/stat"):
+                try:
+                    text = path.read_text()
+                except OSError:
+                    continue
+                fields = text.rpartition(")")[2].split()
+                result[path.parent.name] = (text.partition("(")[2].rpartition(")")[0], int(fields[11]) + int(fields[12]))
+            return result
+        first = sample()
+        time.sleep(seconds)
+        ticks = os.sysconf("SC_CLK_TCK") * seconds * cores / 100
+        usage = [(name, (used - first[pid][1]) / ticks) for pid, (name, used) in sample().items() if pid in first]
+    total = {}
+    for name, percent in usage:
+        if not name.lower().startswith(("palworld", "python", "powershell", "wmiprvse", "presentmon", "typeperf")):
+            total[name] = total.get(name, 0.0) + percent
+    return [(name, round(value, 1)) for name, value in sorted(total.items(), key=lambda i: -i[1])[:5] if value >= 1.0]
+
+
 def ini_fingerprint(path):
     """Hash of the settings in an ini file, ignoring order, case and comments."""
     path = Path(path)
@@ -106,13 +174,17 @@ def game_settings(path):
     return found
 
 
-def windows_game_pid():
-    # CSV output matters: the default table cuts names at 25 characters, and this one has 27.
-    output = _run(["tasklist", "/FI", f"IMAGENAME eq {GAME_PROCESS}", "/FO", "CSV", "/NH"])
+def windows_pid(name):
+    # CSV output matters: the default table cuts names at 25 characters, and the game's has 27.
+    output = _run(["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"])
     for row in csv.reader(output.splitlines()):
-        if len(row) > 1 and row[0].lower() == GAME_PROCESS.lower():
+        if len(row) > 1 and row[0].lower() == name.lower():
             return int(row[1])
     return None
+
+
+def windows_game_pid():
+    return windows_pid(GAME_PROCESS)
 
 
 def game_running():
@@ -176,10 +248,15 @@ def proton_version(steamapps):
     return path.read_text().strip() if path and path.is_file() else None
 
 
+_hardware = None
+
+
 def describe():
+    global _hardware
     steamapps = find_library()
     folder = config_dir(steamapps)
-    info = {"hardware": hardware(), "game_build_id": build_id(steamapps), "on_battery": on_battery()}
+    _hardware = _hardware or hardware()
+    info = {"hardware": _hardware, "background": background_load(), "game_build_id": build_id(steamapps), "on_battery": on_battery()}
     if not IS_WINDOWS:
         info["proton"] = proton_version(steamapps)
     if folder:
