@@ -2,6 +2,12 @@
 
 Set up first: [INSTALL.md](../INSTALL.md).
 
+## Quick look first (about 5 minutes)
+
+Double-click `Start-Here.cmd` and choose **Quick look**, or type `.\palkit session look --quick`. It starts the game once, records 60 seconds and changes no settings. The report says what seems to hold the PC back: the graphics chip, the processor, memory, heat or a frame limit. That tells you what to test first.
+
+It is one recording judged by rules of thumb. It cannot show whether a change helps.
+
 ## Run a benchmark
 
 Double-click `Start-Here.cmd` and choose **Benchmark a profile**, or type:
@@ -39,7 +45,7 @@ An arm can be `vanilla`, `framework`, a profile, or a single setting from `.\pal
 
 For E the kit tells you before each launch which way to set it. Useful examples: FSR or resolution in the graphics menu, or DirectX 12 (put `-dx12` in Steam > Palworld > Properties > Launch options).
 
-Useful options: `--runs 4` (the minimum for a verdict), `--key F10`, `--no-launch` (start the game yourself).
+Useful options: `--runs 4` (the minimum for a verdict; saves 10 minutes, see [below](#how-long-is-long-enough)), `--key F10`, `--no-launch` (start the game yourself).
 
 ## Fair runs
 
@@ -67,6 +73,17 @@ Chance to detect a real 5% slowdown with 5 launches per arm (300 simulated compa
 | 3 x 40 s | 22 | 100% | 91% | 78% | 60% |
 
 Quiet: 1% variation between launches and between laps. Noisy: 2%. A launch costs about 2.5 minutes before recording starts, so shorter recordings save little and hide stutter differences. Fewer than 4 launches can never give a verdict. False alarms stayed at 1% to 7%, against a target of 5%.
+
+**4 or 5 launches?** With `--runs 4` two arms take 9 launches, about 45 minutes. That is enough when you expect a big change, such as `low-end`. Simulated chance to detect a real change (6,000 comparisons each):
+
+| Change, compared with the usual difference between two launches | 4 launches | 5 launches |
+|---|---|---|
+| None (false alarm) | 3% | 5% |
+| 2 times as big | 50% | 77% |
+| 3 times as big | 82% | 98% |
+| 4 times as big | 97% | 100% |
+
+Stopping a 5-launch test early when the first 4 already look clear was tried in the same simulation. It saved time only for big changes and missed more medium ones (89% instead of 93%), so palkit does not do it.
 
 ## Reading the report
 

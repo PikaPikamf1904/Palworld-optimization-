@@ -11,7 +11,7 @@ For the Lenovo Yoga 7i with an Intel Core i7-1355U, Iris Xe graphics and 16 GB o
 ## Run these first
 
 1. Double-click `diagnostics\pc\Check-PalPC.cmd` and read the report.
-2. Double-click `Start-Here.cmd` and use the menu.
+2. Double-click `Start-Here.cmd` and choose **Quick look** (about 5 minutes). It says whether graphics, processor, memory or heat is the limit. The table at the end of this page says what to try for each.
 3. Test these by hand, one at a time, before the low-end profile. Each one is a `manual-` arm, so palkit asks you to switch it:
    - `.\palkit session dx12 --arms vanilla,manual-dx12`: put `-dx12` in Steam's launch options when asked.
    - `.\palkit session fsr --arms vanilla,manual-fsr`: turn FSR on in the graphics menu when asked.

@@ -8,9 +8,9 @@ Python and PresentMon are included. Nothing else is needed.
 
 1. Right-click the `.zip` > **Properties** > tick **Unblock** if it is there > OK. Otherwise Windows warns about every file.
 2. Right-click the `.zip` > **Extract All**. A folder such as `Documents\palkit` is fine.
-3. Double-click `Start-Here.cmd` and choose **1. Check this PC**.
+3. Double-click `Start-Here.cmd` and choose **1. Check this PC**, then **2. Quick look**.
 
-Recording frames needs administrator rights, and Windows asks for them when you choose **Benchmark a profile**. To avoid being asked, add your account to the "Performance Log Users" group and sign in again.
+Recording frames needs administrator rights, and Windows asks for them when you choose **Quick look** or **Benchmark a profile**. To avoid being asked, add your account to the "Performance Log Users" group and sign in again.
 
 **Administrator rights:** if Windows asks for the password of a *different* account, do not enter it. palkit would then look at that person's game settings, not yours. Use the group above instead. palkit's check stops you if this happens.
 

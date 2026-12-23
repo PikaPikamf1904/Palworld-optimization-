@@ -48,6 +48,7 @@ The `steam-machine` profile is the same as Vanilla+ for now. Settings will be ad
 Your saves are copied and checked before each session starts.
 
 - [ ] Choose a 60-second travel route and a fixed spot in your biggest base.
+- [ ] `./palkit.sh session look --quick` (1 launch, 5 minutes): proves that recording works and shows what the limit is
 - [ ] `./palkit.sh session travel --arms vanilla` (6 launches)
 - [ ] `./palkit.sh session large-base --arms vanilla --runs 4` (5 launches)
 - [ ] Look at GPU use, VRAM and P99 frame time.
