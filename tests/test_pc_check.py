@@ -37,19 +37,9 @@ HEALTHY = {
                       "FSRFrameGenerationMode": "Off", "DLSSFrameGenerationMode": "Auto"},
 }
 
-BAD = dict(copy.deepcopy(HEALTHY), **{
-    "gpu_names": ["Intel(R) UHD Graphics"], "ram_free_gb": 1.1, "commit_used_gb": 23.0, "memory_devices": 1, "memory_type": "DDR5", "on_ac_power": False, "battery_saver_on": True,
-    "power_plan": "Power saver", "power_mode": "Best power efficiency",
-    "system_free_gb": 9.2, "game_drive": "D:", "game_free_gb": 80, "disk_media": "HDD",
-    "pagefile_auto": False, "pagefile_size_gb": 0,
-    "top_cpu_programs": ["Discord: 27%", "Palworld-Win64-Shipping: 30%"],
-    "overlays_running": ["Discord", "RTSS"],
-    "game_mode_on": False, "hags_on": False, "pending_restart": True, "uptime_hours": 336,
-    "thermal_passive_limit_pct": 70,
-    "game_settings": {"ResolutionSizeX": "2560", "ResolutionSizeY": "1600", "FullscreenMode": "0",
+BAD = dict(copy.deepcopy(HEALTHY), gpu_names=["Intel(R) UHD Graphics"], ram_free_gb=1.1, commit_used_gb=23.0, memory_devices=1, memory_type="DDR5", on_ac_power=False, battery_saver_on=True, power_plan="Power saver", power_mode="Best power efficiency", system_free_gb=9.2, game_drive="D:", game_free_gb=80, disk_media="HDD", pagefile_auto=False, pagefile_size_gb=0, top_cpu_programs=["Discord: 27%", "Palworld-Win64-Shipping: 30%"], overlays_running=["Discord", "RTSS"], game_mode_on=False, hags_on=False, pending_restart=True, uptime_hours=336, thermal_passive_limit_pct=70, game_settings={"ResolutionSizeX": "2560", "ResolutionSizeY": "1600", "FullscreenMode": "0",
                       "bUseVSync": "True", "FrameRateLimit": "0", "sg.ResolutionQuality": "100",
-                      "sg.ShadingQuality": "3", "sg.ShadowQuality": "2", "sg.TextureQuality": "1", "FSRFrameGenerationMode": "On"},
-})
+                      "sg.ShadingQuality": "3", "sg.ShadowQuality": "2", "sg.TextureQuality": "1", "FSRFrameGenerationMode": "On"})
 
 DROPPED = ['display_scale_pct', 'cpu_cores', 'cpu_threads', 'cpu_max_mhz', 'cpu_performance_pct', 'gpu_driver_version', 'gpu_driver_date', 'gpu_resolution', 'gpu_refresh_hz', 'ram_total_gb', 'memory_speed_mts', 'battery_present', 'battery_percent', 'system_size_gb', 'pagefile_used_gb', 'windows_build', 'windows_display_version', 'windows_11', 'memory_integrity_on', 'palworld_build_id']
 

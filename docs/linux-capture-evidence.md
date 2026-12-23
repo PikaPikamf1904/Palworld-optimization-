@@ -33,7 +33,7 @@ Needs `python3`, `Xvfb`, `xdotool`, `vkcube`, `mangohud` and the lavapipe driver
 
 ### The one failure (run 1)
 
-The HOME check failed with "the log covers only 4 of 4 seconds". palkit's rule is that a log must cover at least 90% of `--seconds`, which is 3.6 s for 4 s. Six more 4 s logs were measured afterwards, three with a normal HOME and three with a fresh one: each covered 3.77 to 3.84 s of 4.0 s elapsed (94 to 96%). So the 90% rule leaves a margin of about 5%. Run 1's log covered roughly 3.5 to 3.6 s and was refused. This is a real edge of the rule, not a script error. It was not changed. Short logs can fail the rule on a normal run.
+The HOME check failed with "the log covers only 4 of 4 seconds". palkit's rule is that a log must cover at least 90% of `--seconds`, which is 3.6 s for 4 s. Six more 4 s logs were measured afterwards, three with a normal HOME and three with a fresh one: each covered 3.77 to 3.84 s of 4.0 s elapsed (94 to 96%). So the 90% rule leaves a margin of about 5%. Run 1's log covered roughly 3.5 to 3.6 s and was refused. This is a real edge of the rule, not a script error. It was loosened afterwards (see "What is left").
 
 ### Numbers from run 2
 
@@ -51,12 +51,22 @@ palkit says "needs 4 runs" for every verdict. Stutter counts varied from 15.8 to
 
 `palkit session --arms vanilla --runs 1 --laps 1 --seconds 4 --no-check --no-backup` runs two launches (one warm-up, one counted), saves two runs with a report, and exits 0. The test replaces two things, both in the test script and not in palkit: the launch hook, which starts a stand-in, and the process check, which looks for a process named like the game. The stand-in is a symlink to vkcube with the game's process name. The stand-in starts MangoHud logging 8 s after launch, so each lap has begun before its log starts. The session used a temporary Engine.ini and no real saves.
 
-## What the record fixes changed, and what is left
+## Second system: Arch Linux with a newer MangoHud
 
-The three defects from the first run are fixed on the merged branch: record now refuses a log that is still being written, a log that covers too little of `--seconds`, and a log that is over a day old. Still open:
+SteamOS is based on Arch, so the same path was tried once by hand in an Arch container with MangoHud 0.8.4 and Python 3.14.10 (Runtime; still not SteamOS, and still vkcube without a graphics card).
 
-- **A log up to a day old is still accepted** if nothing new was played. The limit is 24 hours, which is set in `check_mangohud_log`. A test with a log from 2020 is refused, but a log from earlier today is not checked against the run.
-- **The 90% coverage rule** can refuse a good short log (see the failure above).
+| Check | Result |
+|---|---|
+| The package unpacks and runs; `steamos --autostart` records | PASS |
+| Left Shift + F2 records | PASS |
+| `record` and `compare` read the 0.8.4 log format | PASS |
+
+MangoHud 0.8.4 crashed when `/sys/class/drm` did not exist. The container had no graphics devices, so an empty folder was put there. A real PC has it.
+
+## What is left
+
+- A log from earlier the same day is accepted if nothing new was played. `record` prints the log's name and time so this can be noticed. `session` is not affected: it only takes logs that start after the lap began.
+- After run 1, the length rule was loosened for short logs: up to 10% or one second may be missing, whichever is more. For 60-second recordings nothing changed.
 
 ## Notes on keys and timing
 

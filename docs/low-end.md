@@ -13,9 +13,11 @@ For the Lenovo Yoga 7i with an Intel Core i7-1355U, Iris Xe graphics and 16 GB o
 1. Double-click `diagnostics\pc\Check-PalPC.cmd` and read the report.
 2. Double-click `Start-Here.cmd` and use the menu.
 3. Test these by hand, one at a time, before the low-end profile. Each one is a `manual-` arm, so palkit asks you to switch it:
-   - DirectX 12, as `vanilla,manual-dx12` (Untested here).
-   - FSR on or off, as `vanilla,manual-fsr` (see part 2).
-   - 1280x800 (see part 2).
+   - `.\palkit session dx12 --arms vanilla,manual-dx12`: put `-dx12` in Steam's launch options when asked.
+   - `.\palkit session fsr --arms vanilla,manual-fsr`: turn FSR on in the graphics menu when asked.
+   - `.\palkit session size --arms vanilla,manual-1280x800`: lower the resolution when asked.
+
+   Each test takes about 55 minutes and needs the game started 11 times.
 
 ## 1. Genuine runtime optimizations
 
@@ -29,7 +31,7 @@ These change how the game does its work and should lose no visible detail. None 
   ```
 
   The real gain is untested here.
-- Steam lists a second launch option, "Palworld (DirectX 12)". It is a choice to test, not a setting (Untested; reported, not checked here, S9).
+- Steam lists a second launch option, "Palworld (DirectX 12)". It is a choice to test, not a setting (Static, S9; its effect here is untested).
 - The Windows server build uses TSR anti-aliasing (`r.AntiAliasingMethod=4`) at 50% screen percentage (`r.ScreenPercentage=50`). The game may already draw at half resolution and upscale. The client can differ (Runtime, server build, S8).
 
 ## 2. Optional graphics compromises

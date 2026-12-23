@@ -132,10 +132,11 @@ def record_windows(scenario, arm, seconds, delay, warmup, info=None, launch=None
         shutil.rmtree(folder, ignore_errors=True)
         hint = " Run this window as administrator." if "access denied" in (done.stdout + done.stderr).lower() else ""
         raise RecordError(f"PresentMon failed.{hint} {done.stderr.strip()[:300]}")
-    covered = sum(captures.read_frames(folder / "frames.csv")["frames"]) / 1000
-    if covered < 0.9 * seconds:
+    try:
+        require_length(sum(captures.read_frames(folder / "frames.csv")["frames"]) / 1000, seconds)
+    except (RecordError, captures.CaptureError):
         shutil.rmtree(folder, ignore_errors=True)
-        raise RecordError(f"only {covered:.0f} of {seconds} seconds were recorded")
+        raise
     save_meta(folder, arm, scenario, warmup, info, launch)
     if not (folder / "counters.csv").is_file() or not captures.read_counters(folder / "counters.csv"):
         print("Warning: no CPU, GPU or memory data for this run. Frame times were saved.")
@@ -180,6 +181,12 @@ def finished_mangohud_log(after, quiet=3.0):
     return log if log and time.time() - log.stat().st_mtime > quiet else None
 
 
+def require_length(covered, seconds):
+    """Allow 10% missing, or one second: short logs lose a larger share at the start and end."""
+    if covered < seconds - max(1.0, 0.1 * seconds):
+        raise RecordError(f"only {covered:.1f} of {seconds} seconds were recorded")
+
+
 def check_mangohud_log(log, seconds):
     """Refuse a log that is still being written, over a day old, or too short."""
     age = time.time() - log.stat().st_mtime
@@ -187,9 +194,7 @@ def check_mangohud_log(log, seconds):
         raise RecordError("MangoHud is still recording. Try again when it has finished")
     if age > 24 * 3600:
         raise RecordError(f"the newest log, {log.name}, is over a day old. Use 'palkit import' if you want it")
-    covered = sum(captures.read_frames(log)["frames"]) / 1000
-    if covered < 0.9 * seconds:
-        raise RecordError(f"the log covers only {covered:.0f} of {seconds} seconds")
+    require_length(sum(captures.read_frames(log)["frames"]) / 1000, seconds)
 
 
 def _get(url, password, timeout=5):

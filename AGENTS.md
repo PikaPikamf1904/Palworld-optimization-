@@ -8,18 +8,20 @@ Tools and settings profiles for testing Palworld v1.1.1 performance. No client b
 
 ## Layout
 
-- `palkit/`: standard-library Python tool (`record`, `compare`, `apply`, `remove`, `steamos`, `session`, `server`).
+- `palkit/`: standard-library Python tool (run `python3 -m palkit --help` for its commands).
 - `palkit.sh`, `palkit.cmd`: launchers.
 - `config/settings.json`: profiles and setting values. Changed by the coordinator only.
 - `diagnostics/ammo/`, `diagnostics/pc/`: read-only PowerShell checks for Windows.
 - `docs/`: guides. `docs/low-end.md` has its sources in `docs/low-end-sources.md`.
 - `tests/`: unittest files. `tests/live/`: shell checks that need Xvfb, MangoHud and Vulkan. unittest does not run them.
 - `mod/PalkitProbe/`: optional UE4SS script. Never use it on official servers.
+- `tools/server/`: Linux harness that measures the dedicated server. Works only on its own copies.
+- `packaging/build.py`: builds the Windows and Linux packages from the last commit.
 - `docs/multi-agent.md`: how work is split between agents, and the task cards.
 
 ## Hard rules
 
-- Never push, merge, open a pull request, publish a release or make anything public without the owner's approval.
+- Never push, merge into `main`, open a pull request, publish a release or make anything public without the owner's approval.
 - Never touch real save files or the real `Engine.ini`. Tests use temporary folders and synthetic data.
 - No anti-cheat or DRM bypass. No game assets in the repo.
 - Never advise disabling security features, editing the registry for tuning, running debloat scripts, undervolting, or installing driver mods.

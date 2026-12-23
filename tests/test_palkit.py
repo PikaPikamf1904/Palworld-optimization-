@@ -744,8 +744,11 @@ class RecorderTest(Temp):
         with self.assertRaisesRegex(recorder.RecordError, "still recording"):
             recorder.check_mangohud_log(log, 4)
         os.utime(log, (time.time() - 10,) * 2)
-        with self.assertRaisesRegex(recorder.RecordError, "only 4 of 60 seconds"):
+        with self.assertRaisesRegex(recorder.RecordError, "only 4.0 of 60 seconds"):
             recorder.check_mangohud_log(log, 60)
+        for covered, seconds, fine in ((3.1, 4, True), (2.9, 4, False), (54.1, 60, True), (53.9, 60, False)):
+            with contextlib.nullcontext() if fine else self.assertRaises(recorder.RecordError):
+                recorder.require_length(covered, seconds)
         recorder.check_mangohud_log(log, 4)
         os.utime(log, (time.time() - 90000,) * 2)
         with self.assertRaisesRegex(recorder.RecordError, "over a day old"):
