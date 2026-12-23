@@ -19,34 +19,26 @@ STEAM_ID = "76561190000000001"
 REPORT = "PalPC-report.txt"
 
 HEALTHY = {
-    "cpu_name": "13th Gen Intel(R) Core(TM) i7-1355U", "cpu_cores": 10, "cpu_threads": 12,
-    "cpu_max_mhz": 5000, "cpu_performance_pct": 98,
-    "gpu_names": ["Intel(R) Iris(R) Xe Graphics"], "gpu_driver_version": "31.0.101.5590",
-    "gpu_driver_date": "2026-06-01", "gpu_resolution": "2880x1800", "gpu_refresh_hz": 60, "display_scale_pct": 150,
-    "ram_total_gb": 15.7, "ram_free_gb": 9.1, "commit_used_gb": 9.8, "commit_limit_gb": 24.5,
-    "memory_devices": 2, "memory_total_gb": 16, "memory_type": "LPDDR5", "memory_speed_mts": 6400,
-    "on_ac_power": True, "battery_present": True, "battery_percent": 88, "battery_saver_on": False,
+    "cpu_name": "13th Gen Intel(R) Core(TM) i7-1355U", "gpu_names": ["Intel(R) Iris(R) Xe Graphics"], "ram_free_gb": 9.1, "commit_used_gb": 9.8, "commit_limit_gb": 24.5,
+    "memory_devices": 2, "memory_total_gb": 16, "memory_type": "LPDDR5", "on_ac_power": True, "battery_saver_on": False,
     "power_plan": "Balanced", "power_mode": "Balanced",
-    "system_drive": "C:", "system_size_gb": 476.9, "system_free_gb": 210.4, "game_drive": "C:",
+    "system_drive": "C:", "system_free_gb": 210.4, "game_drive": "C:",
     "game_free_gb": 210.4, "disk_media": "SSD",
-    "pagefile_auto": True, "pagefile_size_gb": 4.0, "pagefile_used_gb": 1.2,
-    "top_cpu_programs": ["Palworld-Win64-Shipping: 40%", "steam: 2%"],
+    "pagefile_auto": True, "pagefile_size_gb": 4.0, "top_cpu_programs": ["Palworld-Win64-Shipping: 40%", "steam: 2%"],
     "top_memory_programs": ["Palworld-Win64-Shipping: 5.2 GB", "chrome: 1.1 GB"],
     "overlays_running": [],
-    "windows_build": "26100.4061", "windows_display_version": "24H2", "windows_11": True,
-    "game_mode_on": True, "hags_on": True, "memory_integrity_on": True, "pending_restart": False,
+    "game_mode_on": True, "hags_on": True, "pending_restart": False,
     "uptime_hours": 30.5, "thermal_passive_limit_pct": 0,
-    "palworld_installed": True, "palworld_build_id": "17012345",
-    "game_settings": {"ResolutionSizeX": "1280", "ResolutionSizeY": "800", "FullscreenMode": "1",
+    "palworld_installed": True, "game_settings": {"ResolutionSizeX": "1280", "ResolutionSizeY": "800", "FullscreenMode": "1",
                       "bUseVSync": "False", "FrameRateLimit": "30", "sg.ResolutionQuality": "100",
                       "sg.ViewDistanceQuality": "0", "sg.ShadowQuality": "0", "sg.ShadingQuality": "0",
-                      "sg.PostProcessQuality": "0", "sg.TextureQuality": "1"},
+                      "sg.PostProcessQuality": "0", "sg.TextureQuality": "1", "GraphicsLevel": "None",
+                      "GraphicsCommonQuality": "0", "AntiAliasingType": "AAM_TSR", "FSRMode": "Off",
+                      "FSRFrameGenerationMode": "Off", "DLSSFrameGenerationMode": "Auto"},
 }
 
 BAD = dict(copy.deepcopy(HEALTHY), **{
-    "cpu_performance_pct": 60, "gpu_names": ["Intel(R) UHD Graphics"], "gpu_refresh_hz": 120,
-    "ram_free_gb": 1.1, "commit_used_gb": 23.0, "memory_devices": 1, "memory_type": "DDR5", "memory_speed_mts": 4800,
-    "on_ac_power": False, "battery_percent": 40, "battery_saver_on": True,
+    "gpu_names": ["Intel(R) UHD Graphics"], "ram_free_gb": 1.1, "commit_used_gb": 23.0, "memory_devices": 1, "memory_type": "DDR5", "on_ac_power": False, "battery_saver_on": True,
     "power_plan": "Power saver", "power_mode": "Best power efficiency",
     "system_free_gb": 9.2, "game_drive": "D:", "game_free_gb": 80, "disk_media": "HDD",
     "pagefile_auto": False, "pagefile_size_gb": 0,
@@ -56,8 +48,10 @@ BAD = dict(copy.deepcopy(HEALTHY), **{
     "thermal_passive_limit_pct": 70,
     "game_settings": {"ResolutionSizeX": "2560", "ResolutionSizeY": "1600", "FullscreenMode": "0",
                       "bUseVSync": "True", "FrameRateLimit": "0", "sg.ResolutionQuality": "100",
-                      "sg.ShadingQuality": "3", "sg.ShadowQuality": "2", "sg.TextureQuality": "1"},
+                      "sg.ShadingQuality": "3", "sg.ShadowQuality": "2", "sg.TextureQuality": "1", "FSRFrameGenerationMode": "On"},
 })
+
+DROPPED = ['display_scale_pct', 'cpu_cores', 'cpu_threads', 'cpu_max_mhz', 'cpu_performance_pct', 'gpu_driver_version', 'gpu_driver_date', 'gpu_resolution', 'gpu_refresh_hz', 'ram_total_gb', 'memory_speed_mts', 'battery_present', 'battery_percent', 'system_size_gb', 'pagefile_used_gb', 'windows_build', 'windows_display_version', 'windows_11', 'memory_integrity_on', 'palworld_build_id']
 
 UNKNOWN = {key: None for key in HEALTHY}
 UNKNOWN.update(palworld_installed=False, game_settings=None)
@@ -107,7 +101,8 @@ class PcCheckTest(unittest.TestCase):
         self.assertEqual(groups, sorted(groups))
         for title in ("Frame rate is not capped", "Graphics quality is set high", "Game resolution is high",
                       "Heat is limiting the processor", "One memory module is fitted",
-                      "Graphics is named UHD, not Iris Xe", "Page file is small or off"):
+                      "Graphics is named UHD, not Iris Xe", "Page file is small or off",
+                      "Memory is nearly full", "Frame generation is on"):
             self.assertIn(title, block)
         self.assertEqual(len(FINDING.findall(block)), block.count("What to do:"))
         self.assertEqual(len(FINDING.findall(block)), block.count("Why it matters:"))
@@ -128,6 +123,54 @@ class PcCheckTest(unittest.TestCase):
         facts = dict(BAD, cpu_name="Intel(R) Core(TM) i5-12400")
         _, report = self.run_check(facts, "desktop")
         self.assertNotIn("Graphics is named UHD", report)
+
+    def test_pending_restart_uses_only_the_reboot_flags(self):
+        text = SCRIPT.read_text(encoding="ascii")
+        self.assertNotIn("PendingFileRenameOperations", text, "browsers and Steam set it all the time")
+        self.assertIn("Component Based Servicing\\RebootPending", text)
+        self.assertIn("WindowsUpdate\\Auto Update\\RebootRequired", text)
+
+    def test_missing_frame_limit_is_not_a_problem(self):
+        facts = copy.deepcopy(HEALTHY)
+        del facts["game_settings"]["FrameRateLimit"]
+        _, report = self.run_check(facts, "no-limit")
+        self.assertNotIn("Frame limit is not in the settings file", report)
+        self.assertNotIn("Frame rate is not capped", report)
+
+    def test_resolution_advice_says_to_test_fsr(self):
+        _, report = self.run_check(BAD, "resolution")
+        self.assertIn("then test FSR in the graphics menu.", report)
+        self.assertNotIn("turn on FSR", report)
+
+    def test_report_shows_the_real_upscaler_and_quality_keys(self):
+        _, report = self.run_check(HEALTHY, "keys")
+        for key in ("GraphicsLevel", "GraphicsCommonQuality", "AntiAliasingType", "FSRMode",
+                    "FSRFrameGenerationMode", "DLSSFrameGenerationMode"):
+            self.assertIn(key, report)
+
+    def test_frame_generation_on_is_a_finding_and_off_is_not(self):
+        _, report = self.run_check(BAD, "framegen-on")
+        self.assertIn("Frame generation is on", self.findings_block(report))
+        _, report = self.run_check(HEALTHY, "framegen-off")
+        self.assertNotIn("Frame generation is on", report)
+
+    def test_low_memory_and_full_commit_give_one_finding(self):
+        _, report = self.run_check(BAD, "both-memory")
+        block = self.findings_block(report)
+        self.assertEqual(block.count("Memory is nearly full"), 1)
+        self.assertNotIn("Little memory is free", block)
+        self.assertNotIn("Memory and page file are nearly full", block)
+        _, report = self.run_check(dict(HEALTHY, ram_free_gb=1.1), "ram-only")
+        self.assertIn("Little memory is free", self.findings_block(report))
+        self.assertNotIn("Memory is nearly full", report)
+        _, report = self.run_check(dict(HEALTHY, commit_used_gb=23.0), "commit-only")
+        self.assertIn("Memory and page file are nearly full", self.findings_block(report))
+        self.assertNotIn("Memory is nearly full", report)
+
+    def test_facts_that_lead_to_no_advice_are_gone(self):
+        text = SCRIPT.read_text(encoding="ascii")
+        for name in DROPPED:
+            self.assertNotIn(name, text)
 
     def test_privacy_fixture_hides_private_values(self):
         private = dict(HEALTHY, user_name="Alice", computer_name="ALICE-PC", steam_last_owner=STEAM_ID,

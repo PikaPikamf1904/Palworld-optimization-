@@ -25,7 +25,7 @@ if (-not $OutputFolder) { $OutputFolder = (Get-Location).Path }
 $script:AppId = '1623730'
 $script:ReportName = 'PalPC-report.txt'
 $script:GroupOrder = @('System fixes', 'In-game settings', 'Worth testing')
-$script:SettingPattern = '(?i)(sg\.|resolution|quality|framerate|frame|vsync|fullscreen|windowmode|scal|dlss|fsr|xess|upscal|antialias)'
+$script:SettingPattern = '(?i)(sg\.|resolution|quality|framerate|frame|vsync|fullscreen|windowmode|scal|dlss|fsr|xess|upscal|antialias|graphicslevel)'
 $script:OverlayNames = @('Discord', 'GameBar', 'GameBarFTServer', 'obs64', 'obs32', 'MSIAfterburner', 'RTSS',
     'RTSSHooksLoader64', 'Medal', 'XSplit.Core', 'Overwolf')
 $script:PlanNames = @{
@@ -39,53 +39,33 @@ $script:PlanNames = @{
 # Every fact the report can show, in report order. Other keys in a facts file are ignored.
 $script:FactLabels = [ordered]@{
     cpu_name                  = 'CPU'
-    cpu_cores                 = 'CPU cores'
-    cpu_threads               = 'CPU threads'
-    cpu_max_mhz               = 'CPU rated speed (MHz)'
-    cpu_performance_pct       = 'CPU speed in the snapshot (% of rated)'
     gpu_names                 = 'Graphics adapters'
-    gpu_driver_version        = 'Graphics driver version'
-    gpu_driver_date           = 'Graphics driver date'
-    gpu_resolution            = 'Display resolution'
-    gpu_refresh_hz            = 'Refresh rate (Hz)'
-    display_scale_pct         = 'Display scaling (%)'
-    ram_total_gb              = 'Memory total (GB)'
     ram_free_gb               = 'Memory free (GB)'
     commit_used_gb            = 'Memory and page file in use (GB)'
     commit_limit_gb           = 'Memory and page file limit (GB)'
     memory_devices            = 'Memory modules reported'
     memory_total_gb           = 'Memory modules total (GB)'
     memory_type               = 'Memory type'
-    memory_speed_mts          = 'Memory speed (MT/s)'
     on_ac_power               = 'Plugged in'
-    battery_present           = 'Battery present'
-    battery_percent           = 'Battery charge (%)'
     battery_saver_on          = 'Battery saver on'
     power_plan                = 'Power plan'
     power_mode                = 'Power mode (Windows 11)'
     system_drive              = 'System drive'
-    system_size_gb            = 'System drive size (GB)'
     system_free_gb            = 'System drive free (GB)'
     game_drive                = 'Game drive'
     game_free_gb              = 'Game drive free (GB)'
     disk_media                = 'Disk type (only when the PC has one disk)'
     pagefile_auto             = 'Page file managed by Windows'
     pagefile_size_gb          = 'Page file size (GB)'
-    pagefile_used_gb          = 'Page file in use (GB)'
     top_cpu_programs          = 'Top programs by CPU (3 second sample)'
     top_memory_programs       = 'Top programs by memory'
     overlays_running          = 'Overlays or recorders running'
-    windows_build             = 'Windows build'
-    windows_display_version   = 'Windows version'
-    windows_11                = 'Windows 11'
     game_mode_on              = 'Game Mode on'
     hags_on                   = 'Hardware-accelerated GPU scheduling on'
-    memory_integrity_on       = 'Memory Integrity on (security feature: leave it on)'
     pending_restart           = 'Restart pending'
     uptime_hours              = 'Hours since Windows last started'
     thermal_passive_limit_pct = 'Heat limit (% of full speed, 0 = none)'
     palworld_installed        = 'Palworld installed'
-    palworld_build_id         = 'Palworld build number'
     game_settings             = 'Palworld display and quality settings'
 }
 
@@ -247,37 +227,11 @@ function Get-PalPcFact {
 
     # Processor
     Add-PalFact -Facts $facts -Name 'cpu_name' -Read { (Get-PalCim -ClassName Win32_Processor | Select-Object -First 1).Name.Trim() }
-    Add-PalFact -Facts $facts -Name 'cpu_cores' -Read { (Get-PalCim -ClassName Win32_Processor | Select-Object -First 1).NumberOfCores }
-    Add-PalFact -Facts $facts -Name 'cpu_threads' -Read { (Get-PalCim -ClassName Win32_Processor | Select-Object -First 1).NumberOfLogicalProcessors }
-    Add-PalFact -Facts $facts -Name 'cpu_max_mhz' -Read { (Get-PalCim -ClassName Win32_Processor | Select-Object -First 1).MaxClockSpeed }
-    Add-PalFact -Facts $facts -Name 'cpu_performance_pct' -Read {
-        (Get-PalCim -ClassName Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" | Select-Object -First 1).PercentProcessorPerformance
-    }
 
     # Graphics and display
     Add-PalFact -Facts $facts -Name 'gpu_names' -Read { ,@(Get-PalCim -ClassName Win32_VideoController | ForEach-Object { $_.Name }) }
-    Add-PalFact -Facts $facts -Name 'gpu_driver_version' -Read { (Get-PalCim -ClassName Win32_VideoController | Select-Object -First 1).DriverVersion }
-    Add-PalFact -Facts $facts -Name 'gpu_driver_date' -Read {
-        $date = (Get-PalCim -ClassName Win32_VideoController | Select-Object -First 1).DriverDate
-        if (-not $date) { throw 'no driver date' }
-        $date.ToString('yyyy-MM-dd')
-    }
-    Add-PalFact -Facts $facts -Name 'gpu_resolution' -Read {
-        $video = Get-PalCim -ClassName Win32_VideoController | Where-Object { $_.CurrentHorizontalResolution } | Select-Object -First 1
-        if (-not $video) { throw 'no display mode' }
-        '{0}x{1}' -f $video.CurrentHorizontalResolution, $video.CurrentVerticalResolution
-    }
-    Add-PalFact -Facts $facts -Name 'gpu_refresh_hz' -Read {
-        (Get-PalCim -ClassName Win32_VideoController | Where-Object { $_.CurrentRefreshRate } | Select-Object -First 1).CurrentRefreshRate
-    }
-    Add-PalFact -Facts $facts -Name 'display_scale_pct' -Read {
-        $dpi = Get-PalRegistryValue -Path 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name 'AppliedDPI'
-        if (-not $dpi) { throw 'no DPI value' }
-        [math]::Round(([double]$dpi) * 100 / 96)
-    }
 
     # Memory
-    Add-PalFact -Facts $facts -Name 'ram_total_gb' -Read { [math]::Round((Get-PalCim -ClassName Win32_OperatingSystem | Select-Object -First 1).TotalVisibleMemorySize / 1MB, 1) }
     Add-PalFact -Facts $facts -Name 'ram_free_gb' -Read { [math]::Round((Get-PalCim -ClassName Win32_OperatingSystem | Select-Object -First 1).FreePhysicalMemory / 1MB, 1) }
     Add-PalFact -Facts $facts -Name 'commit_used_gb' -Read {
         $os = Get-PalCim -ClassName Win32_OperatingSystem | Select-Object -First 1
@@ -293,9 +247,6 @@ function Get-PalPcFact {
     Add-PalFact -Facts $facts -Name 'memory_type' -Read {
         Get-PalMemoryTypeName (Get-PalCim -ClassName Win32_PhysicalMemory | Select-Object -First 1).SMBIOSMemoryType
     }
-    Add-PalFact -Facts $facts -Name 'memory_speed_mts' -Read {
-        (Get-PalCim -ClassName Win32_PhysicalMemory | Measure-Object -Property ConfiguredClockSpeed -Maximum).Maximum
-    }
 
     # Power
     Add-PalFact -Facts $facts -Name 'on_ac_power' -Read {
@@ -306,24 +257,12 @@ function Get-PalPcFact {
             default { $null }
         }
     }
-    Add-PalFact -Facts $facts -Name 'battery_present' -Read {
-        $flag = (Get-PalPowerStatus)[1]
-        if ($flag -eq 255) { $null } else { (($flag -band 128) -eq 0) }
-    }
-    Add-PalFact -Facts $facts -Name 'battery_percent' -Read {
-        $level = (Get-PalPowerStatus)[2]
-        if ($level -eq 255) { $null } else { [int]$level }
-    }
     Add-PalFact -Facts $facts -Name 'battery_saver_on' -Read { (((Get-PalPowerStatus)[3] -band 1) -eq 1) }
     Add-PalFact -Facts $facts -Name 'power_plan' -Read { Get-PalPowerName -Option '/getactivescheme' }
     Add-PalFact -Facts $facts -Name 'power_mode' -Read { Get-PalPowerName -Option '/getactiveoverlay' }
 
     # Disks
     Add-PalFact -Facts $facts -Name 'system_drive' -Read { $env:SystemDrive }
-    Add-PalFact -Facts $facts -Name 'system_size_gb' -Read {
-        $disk = Get-PalCim -ClassName Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'" | Select-Object -First 1
-        [math]::Round($disk.Size / 1GB, 1)
-    }
     Add-PalFact -Facts $facts -Name 'system_free_gb' -Read {
         $disk = Get-PalCim -ClassName Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'" | Select-Object -First 1
         [math]::Round($disk.FreeSpace / 1GB, 1)
@@ -351,11 +290,6 @@ function Get-PalPcFact {
         foreach ($file in @(Get-CimInstance -ClassName Win32_PageFileUsage)) { $sum += [double]$file.AllocatedBaseSize }
         [math]::Round($sum / 1024, 1)
     }
-    Add-PalFact -Facts $facts -Name 'pagefile_used_gb' -Read {
-        $sum = 0.0
-        foreach ($file in @(Get-CimInstance -ClassName Win32_PageFileUsage)) { $sum += [double]$file.CurrentUsage }
-        [math]::Round($sum / 1024, 1)
-    }
 
     # Programs: names only
     $programs = $null
@@ -369,16 +303,6 @@ function Get-PalPcFact {
     }
 
     # Windows
-    Add-PalFact -Facts $facts -Name 'windows_build' -Read {
-        $version = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
-        '{0}.{1}' -f $version.CurrentBuild, $version.UBR
-    }
-    Add-PalFact -Facts $facts -Name 'windows_display_version' -Read {
-        (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop).DisplayVersion
-    }
-    Add-PalFact -Facts $facts -Name 'windows_11' -Read {
-        [int](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop).CurrentBuild -ge 22000
-    }
     Add-PalFact -Facts $facts -Name 'game_mode_on' -Read {
         $value = Get-PalRegistryValue -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled'
         if ($null -eq $value) { $null } else { [int]$value -ne 0 }
@@ -387,15 +311,11 @@ function Get-PalPcFact {
         $value = Get-PalRegistryValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' -Name 'HwSchMode'
         if ($value -eq 2) { $true } elseif ($value -eq 1) { $false } else { $null }
     }
-    Add-PalFact -Facts $facts -Name 'memory_integrity_on' -Read {
-        $value = Get-PalRegistryValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -Name 'Enabled'
-        if ($null -eq $value) { $null } else { [int]$value -eq 1 }
-    }
     Add-PalFact -Facts $facts -Name 'pending_restart' -Read {
         if (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE')) { throw 'registry not available' }
         $update = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
-        $renames = Get-PalRegistryValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name 'PendingFileRenameOperations'
-        [bool]($update -or ($null -ne $renames))
+        $servicing = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'
+        [bool]($update -or $servicing)
     }
     Add-PalFact -Facts $facts -Name 'uptime_hours' -Read {
         $boot = (Get-PalCim -ClassName Win32_OperatingSystem | Select-Object -First 1).LastBootUpTime
@@ -409,13 +329,6 @@ function Get-PalPcFact {
 
     # Palworld
     $facts['palworld_installed'] = [bool]$steamapps
-    Add-PalFact -Facts $facts -Name 'palworld_build_id' -Read {
-        if (-not $steamapps) { throw 'Palworld not found' }
-        $text = Get-Content -LiteralPath (Join-Path $steamapps "appmanifest_$($script:AppId).acf") -Raw
-        $match = [regex]::Match($text, '"buildid"\s+"(\d+)"')
-        if (-not $match.Success) { throw 'no build id in the manifest' }
-        $match.Groups[1].Value
-    }
     Add-PalFact -Facts $facts -Name 'game_settings' -Read { Read-PalGameSetting }
     return $facts
 }
@@ -525,15 +438,21 @@ function Get-PalPcAdvice {
             -ToDo 'Choose Start > Power > Restart, then run this check again.'
     }
     $ramFree = ConvertTo-PalNumber $f['ram_free_gb']
-    if ($null -ne $ramFree -and $ramFree -lt 2) {
+    $commitUsed = ConvertTo-PalNumber $f['commit_used_gb']
+    $commitLimit = ConvertTo-PalNumber $f['commit_limit_gb']
+    $lowRam = ($null -ne $ramFree -and $ramFree -lt 2)
+    $fullCommit = ($null -ne $commitUsed -and $null -ne $commitLimit -and $commitLimit -gt 0 -and ($commitUsed / $commitLimit) -ge 0.9)
+    if ($lowRam -and $fullCommit) {
+        Add-PalFinding -List $list -Group $system -Priority 22 -Title 'Memory is nearly full' -Confidence 'Likely' `
+            -What "Only $ramFree GB of memory is free, and $commitUsed GB of $commitLimit GB of memory and page file is in use." `
+            -Why 'Intel graphics uses the same memory as the processor. When memory runs out, the game slows down and Windows can fail to start new work.' `
+            -ToDo 'Close the programs in the list of top programs by memory, especially browsers, then run the check again.'
+    } elseif ($lowRam) {
         Add-PalFinding -List $list -Group $system -Priority 22 -Title 'Little memory is free' -Confidence 'Likely' `
             -What "Only $ramFree GB of memory is free." `
             -Why 'Intel graphics uses the same memory as the processor, so a full memory slows the game and causes stutter.' `
             -ToDo 'Close the programs in the list of top programs by memory, especially browsers, then run the check again.'
-    }
-    $commitUsed = ConvertTo-PalNumber $f['commit_used_gb']
-    $commitLimit = ConvertTo-PalNumber $f['commit_limit_gb']
-    if ($null -ne $commitUsed -and $null -ne $commitLimit -and $commitLimit -gt 0 -and ($commitUsed / $commitLimit) -ge 0.9) {
+    } elseif ($fullCommit) {
         Add-PalFinding -List $list -Group $system -Priority 24 -Title 'Memory and page file are nearly full' -Confidence 'Likely' `
             -What "$commitUsed GB of $commitLimit GB is in use." `
             -Why 'When this runs out, Windows cannot start new work and programs slow down or fail.' `
@@ -631,11 +550,6 @@ function Get-PalPcAdvice {
             -What "The in-game frame limit is $frameLimit (0 means no limit)." `
             -Why 'Without a cap the graphics runs flat out, which adds heat and fan noise and makes frame times less steady.' `
             -ToDo 'Set the limit to 30 for play (see the frame rate advice in docs/low-end.md). Turn the cap off only for benchmarks.'
-    } elseif ($null -eq $frameLimit -and $f['game_settings'] -is [System.Collections.IDictionary] -and $f['game_settings'].Count -gt 0) {
-        Add-PalFinding -List $list -Group $inGame -Priority 63 -Title 'Frame limit is not in the settings file' -Confidence 'Worth checking' `
-            -What 'The settings file does not show a frame limit.' `
-            -Why 'Without a limit the game can run as fast as it can, which adds heat.' `
-            -ToDo 'Set a frame limit of 30 in the game options for play.'
     }
     $width = ConvertTo-PalNumber (Get-PalSetting $f 'ResolutionSizeX')
     $height = ConvertTo-PalNumber (Get-PalSetting $f 'ResolutionSizeY')
@@ -643,7 +557,15 @@ function Get-PalPcAdvice {
         Add-PalFinding -List $list -Group $inGame -Priority 64 -Title 'Game resolution is high for this graphics chip' -Confidence 'Likely' `
             -What "The game draws $width x $height pixels." `
             -Why 'Each pixel adds graphics work. Integrated graphics has far less power than a gaming graphics card.' `
-            -ToDo 'Set 1280 x 800 (see docs/low-end.md), then turn on FSR or TSR upscaling in Performance mode.'
+            -ToDo 'Set 1280 x 800 (see docs/low-end.md), then test FSR in the graphics menu.'
+    }
+
+    $fsrFrameGen = Get-PalSetting $f 'FSRFrameGenerationMode'
+    if ($fsrFrameGen -and $fsrFrameGen -notmatch '^(off|none)$') {
+        Add-PalFinding -List $list -Group $inGame -Priority 61 -Title 'Frame generation is on' -Confidence 'Confirmed' `
+            -What "FSR frame generation is set to $fsrFrameGen." `
+            -Why 'Generated frames do not make the game more responsive, and they hide the real frame rate.' `
+            -ToDo 'Set FSR frame generation to Off, unless the game already runs at 60 FPS or more without it.'
     }
 
     # Worth testing
@@ -684,7 +606,7 @@ function Get-PalPcAdvice {
     }
     $unknown = @()
     foreach ($name in $script:FactLabels.Keys) {
-        if ($name -match '^(palworld_build_id|game_settings)$' -and $f['palworld_installed'] -ne $true) { continue }
+        if ($name -match '^game_settings$' -and $f['palworld_installed'] -ne $true) { continue }
         if ($null -eq $f[$name]) { $unknown += $script:FactLabels[$name] }
     }
     if ($unknown.Count -gt 0) {
