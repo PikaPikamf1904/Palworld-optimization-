@@ -7,6 +7,10 @@ from pathlib import Path
 
 from . import savefile
 
+# v1.1.1 marks these guns with an endless magazine (read from the Windows server build), in every quality (_2 to _5).
+# Whether each one takes carried ammo is not known, so they prove nothing about the bug.
+NO_MAGAZINE = ("overheatrifle", "beamlauncher", "octaviarevolver", "octaviashotgun", "yakushimagun001", "laserminingtool")
+
 
 class _Copy:
     """A folder or zip holding before/ and after/ (or one plain world folder)."""
@@ -98,6 +102,9 @@ def judge(path, shots):
     elif used == 0 and not worn:
         verdict = ("UNCLEAR: no ammo was used, but no weapon shows wear either. The shots were not saved, or this gun's "
                    "record is never updated. Repeat the test and return to the title screen before quitting.")
+    elif used == 0 and all(item.lower().startswith(NO_MAGAZINE) for item in worn):
+        verdict = (f"UNCLEAR: {', '.join(worn)} has an endless magazine by design, so this may be normal. "
+                   "Repeat the test with an ordinary gun, such as a handgun or an assault rifle.")
     elif used == 0:
         verdict = (f"BUG CONFIRMED IN THE SAVE: {shots} shots used no ammo at all. This is not a display problem.")
     elif 0 < used < shots:

@@ -2,7 +2,18 @@
 
 For a PC where unmodded Palworld does not use up ammo.
 
-## The 5-minute test (start here)
+## First: which gun is it? (10 seconds)
+
+**These guns have an endless magazine by design**, so a magazine number that never moves is normal:
+
+- Overheat Rifle
+- Beam Launcher
+- Marksman Revolver and Core Eject Shotgun (the ULTRAKILL guns)
+- the Terraria gun, and the mining laser
+
+If only one of these shows the problem, it is probably not a bug. The Overheat Rifle and Beam Launcher have their own ammo item, so look at the *carried* number instead. If an ordinary gun shows it too, go on.
+
+## The 5-minute test
 
 On the PC that **hosts** the world with the bug:
 
@@ -26,7 +37,7 @@ Run it from the kit's folder with an installed Python 3. `pyooz` (GPLv3, not inc
 | NORMAL IN THE SAVE | Ammo was used. The screen shows the wrong number. | Check the chest count (step 2 below) |
 | BUG CONFIRMED IN THE SAVE | Ammo was really not used | See whether a damaged gun record is listed |
 | PARTLY WRONG | Only firing or only reloading fails | Note which, then step 3 |
-| UNCLEAR | Ammo was picked up or crafted, or the shots never reached the save | Repeat it, and quit through the title screen |
+| UNCLEAR | The reason is given: ammo was picked up, the shots never reached the save, or the gun has an endless magazine | Do what the line says and repeat |
 
 If the report lists a **damaged record** for the affected gun, craft a new gun of the same type and test again. If the new one works, that is the fix. Keep the old gun until then.
 
@@ -37,6 +48,7 @@ If the report lists a **damaged record** for the affected gun, craft a new gun o
 | No patch note describes this exact bug. Two related ones are fixed: ammo counts out of sync on dedicated servers, and the on-screen count stuck at 0. | Official patch notes |
 | No ammo option exists in the server's default settings, so a world setting is unlikely | Settings file |
 | Base defenses use no ammo since v1.0. That is intended. | Patch notes |
+| Six weapons are marked with an endless magazine: `OverHeatRifle`, `BeamLauncher`, `OctaviaRevolver`, `OctaviaShotgun`, `YakushimaGun001`, `LaserMiningTool`. The other player guns are not. | Read from the running Windows v1.1.1 server (Runtime, server build). That "Octavia" means the ULTRAKILL guns and "Yakushima" the Terraria ones is my reading of the names. |
 | Each gun has its own save record holding its loaded rounds | Read from a save written by v1.1.1 |
 | The server loads a damaged gun record, keeps it, and writes no warning | Tested once by hand for this project: 8 of 9 deliberately damaged records survived a load and save. Synthetic damage, nobody online. |
 

@@ -118,6 +118,7 @@ What is known:
 - **Base defense structures use no ammo since v1.0.** This is intended (Official, 2026-07-10).
 - Two display or sync bugs were fixed: server ammo count sync (v1.0) and a HUD count stuck at 0 (v1.0.4) (Official).
 - "Infinite ammo" mods exist (Reported). Old mod files can still load after being disabled (Official), and servers allow client mods by default (`bAllowClientMod=True`, Static).
+- Six vanilla weapons have an endless magazine by design, among them the Overheat Rifle and Beam Launcher (Runtime, server build). See `diagnostics/ammo/README.md`.
 - No confirmed vanilla infinite-ammo bug was found.
 
 Most likely cause: a leftover mod (Hypothesis). Test in this order and stop at the first positive:

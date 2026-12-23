@@ -51,6 +51,9 @@ try {
     Write-Output ''
     Write-Output 'AMMO TEST  (about 5 minutes. Your saves are only copied, never changed.)'
     Write-Output ''
+    Write-Output 'Overheat Rifle, Beam Launcher, Marksman Revolver and Core Eject Shotgun have an endless'
+    Write-Output 'magazine by design. If only those guns show the problem, it is probably not a bug.'
+    Write-Output ''
     $null = Read-Host 'Step 1. Close Palworld completely, then press Enter'
     Wait-GameClosed
     $world = Get-NewestWorld

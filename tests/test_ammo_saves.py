@@ -61,6 +61,19 @@ class SaveTest(unittest.TestCase):
         self.assertEqual(self.verdict(26, 100)[0], "PARTLY WRONG")
         self.assertEqual(self.verdict(30, 160)[0], "UNCLEAR")
 
+    def test_gun_with_an_endless_magazine_is_no_proof(self):
+        """Free shots are normal for some guns. An ordinary gun that also wore down is still proof."""
+        def copy(gun, wear, spare_wear=0):
+            return saves.level([saves.weapon(GUN, gun, 0, (), 500.0 - wear), saves.weapon(SPARE, "Handgun", 7, (), 90.0 - spare_wear)],
+                               {WEAPONS: [saves.slot(0, 1, gun, GUN), saves.slot(1, 1, "Handgun", SPARE)],
+                                BAG: [saves.slot(0, 50, "HandgunBullet")]})
+        for gun, spare_wear, wanted in (("OverHeatRifle_3", 0, "UNCLEAR"), ("BeamLauncher", 0, "UNCLEAR"),
+                                        ("OverHeatRifle", 1, "BUG CONFIRMED IN THE SAVE"), ("LaserRifle", 0, "BUG CONFIRMED IN THE SAVE")):
+            with self.subTest(gun=gun, spare_wear=spare_wear):
+                verdict = ammo.judge(self.pair(copy(gun, 0), copy(gun, 5, spare_wear)), 10)["verdict"]
+                self.assertEqual(verdict.split(":")[0], wanted)
+                self.assertEqual("endless magazine" in verdict, wanted == "UNCLEAR")
+
     def test_chest_ammo_is_not_counted(self):
         _, result = self.verdict(20, 100)
         self.assertEqual((result["loaded"], result["carried"]), ([37, 27], [100, 100]))
