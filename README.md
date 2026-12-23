@@ -33,7 +33,7 @@ On Linux, use `./palkit.sh` in place of `.\palkit`.
 .\palkit bundle               pack results into one .zip without private details
 ```
 
-Only `Engine.ini` is changed. Saves and game files are never written to. `palkit remove` undoes every change and restores the file exactly, unless you edited it in between.
+Only `Engine.ini` is changed, with a small record and a copy of the file beside it. Saves and game files are never written to. `palkit remove` puts the file back exactly. If you or the game changed the file in between, those changes stay and only palkit's settings are undone.
 
 Do not use the UE4SS script on official servers: Pocketpair prohibits mods there and may ban accounts.
 

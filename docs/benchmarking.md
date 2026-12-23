@@ -107,7 +107,7 @@ Start the server with `-enable-gamedata-api` to log how many Pals are active. On
 
 ## Send results to someone
 
-`.\palkit bundle` makes one `.zip` with reports, frame data and a PC summary. It removes account names, PC names, Steam ids and addresses, and never contains saves. Look inside before posting it.
+`.\palkit bundle` makes one `.zip` with reports, frame data and a PC summary. It never contains saves. It removes your account and PC name, Steam ids, mail and network addresses, and the names in home folder paths. It cannot recognise other names, such as a friend's name in a test name, so look inside before posting it.
 
 ## Other captures
 

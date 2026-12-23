@@ -92,7 +92,7 @@ def run():
     results.append(("Power", *((FAIL, "on battery. Plug in the charger") if battery else (OK, "plugged in or a desktop"))))
     settings = system.game_settings(folder / "GameUserSettings.ini") if folder else {}
     limits = [v for k, v in settings.items() if re.search("frameratelimit|maxfps", k, re.I)]
-    capped = [v for v in limits if re.match(r"[1-9]", v) and float(v) < 200]
+    capped = [v for v in limits if re.fullmatch(r"[1-9]\d*(\.\d*)?", v.strip()) and float(v) < 200]
     vsync = [k for k, v in settings.items() if "vsync" in k.lower() and v.lower() == "true"]
     if capped or vsync:
         results.append(("FPS limit", WARN, "V-Sync is on" if vsync else f"the game is limited to {float(capped[0]):.0f} FPS"))

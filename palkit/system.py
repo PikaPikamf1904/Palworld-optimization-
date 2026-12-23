@@ -1,5 +1,6 @@
 """Find the game and describe the machine. Collects no names, serials or account ids."""
 
+import contextlib
 import csv
 import hashlib
 import json
@@ -8,6 +9,7 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from . import APP_ID
 
 IS_WINDOWS = sys.platform == "win32"
 GAME_PROCESS = "Palworld-Win64-Shipping.exe"
+LOCK = Path(tempfile.gettempdir()) / f"palkit-{getattr(os, 'getuid', int)()}.lock"
 
 
 def _run(command, timeout=30):
@@ -138,6 +141,23 @@ def background_load(seconds=1.0):
         if not name.lower().startswith(("palworld", "python", "powershell", "wmiprvse", "presentmon", "typeperf")):
             total[name] = total.get(name, 0.0) + percent
     return [(name, round(value, 1)) for name, value in sorted(total.items(), key=lambda i: -i[1])[:5] if value >= 1.0]
+
+
+@contextlib.contextmanager
+def only_one():
+    """Let one palkit at a time change settings. The system frees the lock if palkit dies."""
+    with open(LOCK, "a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise RuntimeError("palkit is already busy in another window. Finish or close that one first") from error
+        yield
 
 
 def ini_fingerprint(path):

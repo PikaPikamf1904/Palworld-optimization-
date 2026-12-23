@@ -623,10 +623,11 @@ function Get-PalPcAdvice {
 # ---------------------------------------------------------------- output
 
 function Protect-PalText {
-    # Last line of defence: hides paths, addresses, mail addresses, Steam ids and the user and computer names.
+    # Last line of defence: hides paths, addresses, mail addresses, Steam ids, and this user's and computer's names.
+    # A folder name can hold spaces, so a path is hidden up to the next quote, bracket, bar, comma, semicolon or line end.
     param([string]$Text)
-    $clean = [regex]::Replace($Text, '\\\\[^\s\\]+\\[^\s]*', '(path hidden)')
-    $clean = [regex]::Replace($clean, '[A-Za-z]:\\[^\s"'']*', '(path hidden)')
+    $clean = [regex]::Replace($Text, '\\\\[^\s\\]+\\[^\r\n"''<>|,;()]*', '(path hidden)')
+    $clean = [regex]::Replace($clean, '[A-Za-z]:\\[^\r\n"''<>|,;()]*', '(path hidden)')
     $clean = [regex]::Replace($clean, '\b\d{1,3}(\.\d{1,3}){3}\b', '(address hidden)')
     $clean = [regex]::Replace($clean, '[^\s@]+@[^\s@]+\.[A-Za-z]{2,}', '(email hidden)')
     $clean = [regex]::Replace($clean, '\b7656119\d{10}\b', '(id hidden)')

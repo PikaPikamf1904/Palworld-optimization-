@@ -7,10 +7,10 @@ The game rewrites Engine.ini and drops comments, so what was applied is tracked
 in a small state file beside it rather than with marker comments.
 """
 
+import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 from pathlib import Path
 
@@ -61,27 +61,43 @@ def resolve(config, name):
     raise ProfileError(f"unknown profile or setting: {name}")
 
 
-def _read(ini):
-    if not ini.exists():
-        return [], "\n", "utf-8"
-    raw = ini.read_bytes()
-    encoding = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig" if raw[:3] == b"\xef\xbb\xbf" else "utf-8"
-    text = raw.decode(encoding)
-    return text.splitlines(), "\r\n" if "\r\n" in text else "\n", encoding
+BOMS = ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"), (b"\xef\xbb\xbf", "utf-8"), (b"", "utf-8"))
+
+
+def _read(path):
+    return path.read_bytes() if path.exists() else None
+
+
+def _decode(raw):
+    """Return (lines with their endings, byte order mark, encoding). Odd bytes survive a round trip."""
+    bom, encoding = next(pair for pair in BOMS if (raw or b"").startswith(pair[0]))
+    return (raw or b"")[len(bom):].decode(encoding, "surrogateescape").splitlines(keepends=True), bom, encoding
+
+
+def _encode(lines, bom, encoding):
+    return bom + "".join(lines).encode(encoding, "surrogateescape")
+
+
+def _sha(raw):
+    return None if raw is None else hashlib.sha256(raw).hexdigest()
+
+
+def _newline(lines):
+    return "\r\n" if any(line.endswith("\r\n") for line in lines) else "\n"
 
 
 def _replace(path, data):
     """Replace a file atomically so a crash or power cut cannot leave it half written."""
-    temp = path.with_name(path.name + ".palkit-tmp")
-    with open(temp, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temp, path)
-
-
-def _write(ini, lines, newline, encoding):
-    _replace(ini, (newline.join(lines) + newline).encode(encoding))
+    temp = path.with_name(f"{path.name}.{os.getpid()}.palkit-tmp")
+    try:
+        with open(temp, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 def _require_writable(ini):
@@ -118,15 +134,18 @@ def _same(a, b):
 
 
 def _load_state(ini):
+    """What was applied, with the hashes of the original file and of every file written since."""
     path = ini.with_name(STATE_NAME)
     if not path.exists():
         return {"applied": {}}
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
-        state["applied"].items()
+        for cvar, entry in state["applied"].items():
+            if not isinstance(entry["previous"], list):  # Written by 0.2.0 test builds before December 23.
+                entry["previous"] = [] if entry["previous"] is None else [f"{cvar}={entry['previous']}"]
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ProfileError(f"{path} is damaged. Restore {BACKUP_NAME} over Engine.ini, then delete it") from error
-    return state
+    return {"original": "unknown", "written": [], "own_section": True, **state}
 
 
 def _save_state(ini, state):
@@ -137,78 +156,146 @@ def _save_state(ini, state):
         path.unlink()
 
 
+def _find(lines, cvar):
+    return [i for i in _section_lines(lines) if _key(lines[i]) == cvar.lower()]
+
+
+def _insert(lines, new):
+    """Put lines at the top of the section. Returns True if the section had to be added."""
+    newline = _newline(lines)
+    header = next((i for i, line in enumerate(lines) if line.strip().lower() == SECTION.lower()), None)
+    added = header is None
+    if lines and not lines[-1].endswith(("\n", "\r")):
+        lines[-1] += newline
+    if added:
+        lines += ([newline] if lines and lines[-1].strip() else []) + [SECTION + newline]
+        header = len(lines) - 1
+    lines[header + 1:header + 1] = [line + newline for line in new]
+    return added
+
+
 def apply(ini, settings):
-    """Write settings to Engine.ini. Existing values are remembered for removal."""
+    """Write settings to Engine.ini. What was there before is remembered for removal."""
     ini = Path(ini)
     if not ini.parent.is_dir():
         raise ProfileError(f"{ini.parent} does not exist; start the game once first")
+    if not settings:
+        return
     _require_writable(ini)
-    lines, newline, encoding = _read(ini)
-    state = _load_state(ini)
-    if ini.exists() and not state["applied"]:
-        shutil.copyfile(ini, ini.with_name(BACKUP_NAME))
-    if not any(line.strip().lower() == SECTION.lower() for line in lines):
-        lines += ([""] if lines and lines[-1].strip() else []) + [SECTION]
+    raw, state = _read(ini), _load_state(ini)
+    lines, bom, encoding = _decode(raw)
+    if not state["applied"]:
+        state.update(original=_sha(raw), written=[], own_section=False)
+        backup = ini.with_name(BACKUP_NAME)
+        # If the record was lost, the file still holds palkit's values and the older copy is the better one.
+        if raw is not None and not (backup.exists() and unrecorded(ini, settings)):
+            _replace(backup, raw)
     for item in settings:
         cvar, value = item["cvar"], str(item["value"])
-        found = [i for i in _section_lines(lines) if _key(lines[i]) == cvar.lower()]
-        previous = lines[found[-1]].split("=", 1)[1].strip() if found else None
-        if cvar in state["applied"]:
-            previous = state["applied"][cvar]["previous"]
-        state["applied"][cvar] = {"value": value, "previous": previous}
-        for index in reversed(found):
-            del lines[index]
-        header = next(i for i, line in enumerate(lines) if line.strip().lower() == SECTION.lower())
-        lines.insert(header + 1, f"{cvar}={value}")
+        found = _find(lines, cvar)
+        entry = state["applied"].setdefault(cvar, {"previous": [lines[i].rstrip("\r\n") for i in found]})
+        entry["value"] = value
+        entry["ours"] = [*entry.get("ours", []), value]  # A second apply may be cut off before it reaches the file.
+        if found:
+            lines[found[0]] = f"{cvar}={value}{_newline(lines)}"
+            for index in reversed(found[1:]):
+                del lines[index]
+        elif _insert(lines, [f"{cvar}={value}"]):
+            state["own_section"] = True
+    data = _encode(lines, bom, encoding)
+    state["written"].append(_sha(data))
     # State first: if writing the ini fails, removal still knows what to look for.
     _save_state(ini, state)
-    _write(ini, lines, newline, encoding)
+    _replace(ini, data)
 
 
 def remove(ini, cvars=None):
-    """Undo settings applied by this kit. Values changed by hand since are kept."""
+    """Undo settings applied by this kit. Returns the settings that were changed by hand and kept."""
     ini = Path(ini)
     state = _load_state(ini)
     if not state["applied"]:
         return []
     _require_writable(ini)
-    lines, newline, encoding = _read(ini)
+    raw, backup = _read(ini), ini.with_name(BACKUP_NAME)
+    original = _read(backup)
+    if _sha(original) != state["original"]:
+        original = None
+    chosen = [cvar for cvar in state["applied"] if cvars is None or cvar in cvars]
+    everything = len(chosen) == len(state["applied"])
     kept = []
-    for cvar in list(state["applied"]) if cvars is None else cvars:
-        entry = state["applied"].pop(cvar, None)
-        if entry is None:
-            continue
-        found = [i for i in _section_lines(lines) if _key(lines[i]) == cvar.lower()]
-        for index in reversed(found):
-            if not _same(lines[index].split("=", 1)[1], entry["value"]):
-                kept.append(cvar)
-            elif entry["previous"] is not None:
-                lines[index] = f"{cvar}={entry['previous']}"
-            else:
-                del lines[index]
-    # Drop the section if it is now empty.
-    for header in [i for i, l in enumerate(lines) if l.strip().lower() == SECTION.lower()][::-1]:
+    if everything and _sha(raw) in (state["original"], *state["written"]) and (
+            original is not None or state["original"] is None):
+        restored = original  # Nobody touched the file since, so put the exact bytes back.
+    else:
+        lines, bom, encoding = _decode(raw)
+        kept = [cvar for cvar in chosen if _undo(lines, cvar, state["applied"][cvar])]
+        if everything and state["own_section"]:
+            _drop_empty_section(lines)
+        restored = _encode(lines, bom, encoding)
+        if everything and original is not None and _content(_decode(original)[0]) == _content(lines):
+            restored = original  # Only blank lines differ.
+        elif raw is None or (everything and state["original"] is None and not _content(lines)):
+            restored = None
+    if restored is not None:
+        _replace(ini, restored)
+    elif ini.exists():
+        ini.unlink()  # There was no Engine.ini before.
+    for cvar in chosen:
+        del state["applied"][cvar]
+    state["written"].append(_sha(restored))
+    _save_state(ini, state)
+    if everything and original is not None and restored == original:
+        backup.unlink()
+    return kept
+
+
+def _undo(lines, cvar, entry):
+    """Put back what one setting replaced. Returns True if it was changed by hand and is kept."""
+    found = _find(lines, cvar)
+    if [lines[i].strip() for i in found] == [line.strip() for line in entry["previous"]]:
+        return False  # Already as it was.
+    values = entry.get("ours", [entry["value"]])
+    ours = [i for i in found if any(_same(lines[i].split("=", 1)[1], value) for value in values)]
+    if not found:
+        _insert(lines, entry["previous"])  # The game dropped the line that had replaced the user's own.
+    for index in reversed(ours[1:]):
+        del lines[index]
+    if ours:
+        newline = _newline(lines)
+        lines[ours[0]:ours[0] + 1] = [line + newline for line in entry["previous"]]
+    return len(ours) < len(found)
+
+
+def _drop_empty_section(lines):
+    for header in [i for i, line in enumerate(lines) if line.strip().lower() == SECTION.lower()][::-1]:
         end = next((i for i in range(header + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
         if not any(line.strip() for line in lines[header + 1:end]):
+            last = end == len(lines)
             del lines[header:end]
-    if ini.exists():
-        original = ini.with_name(BACKUP_NAME)
-        if not state["applied"] and original.exists() and _content(_read(original)[0]) == _content(lines):
-            _replace(ini, original.read_bytes())  # Only blank lines differ, so restore the exact file.
-        else:
-            _write(ini, lines, newline, encoding)
-    _save_state(ini, state)
-    return kept
+            if last and lines and not lines[-1].strip():
+                del lines[-1]
+
+
+def _values(ini):
+    lines = _decode(_read(Path(ini)))[0]
+    return {_key(lines[i]): lines[i].split("=", 1)[1].strip() for i in _section_lines(lines) if _key(lines[i])}
 
 
 def status(ini):
     """Return {cvar: (wanted, value in file or None)} for applied settings."""
     ini = Path(ini)
-    lines, _, _ = _read(ini)
-    current = {_key(lines[i]): lines[i].split("=", 1)[1].strip()
-               for i in _section_lines(lines) if _key(lines[i])}
+    current = _values(ini)
     return {cvar: (entry["value"], current.get(cvar.lower()))
             for cvar, entry in _load_state(ini)["applied"].items()}
+
+
+def unrecorded(ini, settings):
+    """Settings that have palkit's value in the file although no record says palkit wrote them."""
+    if _load_state(Path(ini))["applied"]:
+        return []
+    current = _values(ini)
+    return [item["cvar"] for item in settings
+            if item["cvar"].lower() in current and _same(current[item["cvar"].lower()], str(item["value"]))]
 
 
 def verify(ini, log_text):

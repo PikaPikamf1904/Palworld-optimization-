@@ -4,6 +4,7 @@ import contextlib
 import datetime
 import json
 import random
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -69,6 +70,9 @@ class Session:
                 "steps": steps, "done": 0, "incidents": []}
         session = cls(folder, plan)
         folder.mkdir(parents=True, exist_ok=True)
+        if Path(ini).is_file():
+            # The game drops comments when it rewrites this file. Kept here for the user, not put into bundles.
+            shutil.copyfile(ini, folder / "Engine.ini.before")
         session.save()
         return session
 
@@ -142,6 +146,17 @@ def _record_lap(session, step, launch, key, prepared):
     recorder.import_log(log, plan["scenario"], step["arm"], step["warmup"], info=prepared, launch=launch)
 
 
+def _check_own_settings(session, step, number):
+    """Say so before the lap if Engine.ini changed since the warm-up, for example between two evenings."""
+    plan, now = session.plan, system.ini_fingerprint(session.plan["ini"])
+    if number > 2 and now != plan.get("own_settings", now):
+        text = "Engine.ini was changed since this test started. Laps from before and after are not comparable"
+        ui.say(f"Warning: {text}. To begin again, press Ctrl+C and use --restart.")
+        session.incident(step["arm"], text)
+    if number > 1:
+        plan["own_settings"] = now
+
+
 def _run_step(session, step, number, launch_game, key):
     plan, ini = session.plan, Path(session.plan["ini"])
     arm, laps = step["arm"], 1 if step["warmup"] else plan["laps"]
@@ -149,6 +164,7 @@ def _run_step(session, step, number, launch_game, key):
         ui.say("Quit Palworld now (title screen, then exit). This continues by itself.")
         wait_for_game(False)
     profiles.remove(ini)
+    _check_own_settings(session, step, number)
     if not profiles.by_hand(arm):
         profiles.apply(ini, profiles.resolve(profiles.load_config(), arm))
     ui.say(f"\n[{number}/{len(plan['steps'])}] {arm}{' (warm-up, not counted)' if step['warmup'] else ''}")

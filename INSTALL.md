@@ -24,7 +24,7 @@ Needs Python 3.9 or newer and MangoHud. SteamOS should have both; `check` tells 
 3. `./palkit.sh steamos`, then paste the line it prints into Steam > Palworld > Properties > Launch options.
 4. `./palkit.sh check`
 
-Nothing is installed in the system, so SteamOS updates do not affect it.
+Nothing is installed in the system, so SteamOS updates do not affect it. If you move the folder later, repeat step 3: the line holds the folder's path.
 
 ## Check the download
 
@@ -48,16 +48,18 @@ Nothing is installed in the system, so SteamOS updates do not affect it.
 | Place | What | Undone by |
 |---|---|---|
 | Palworld's `Engine.ini` | The settings of the profile you apply | `remove` or `uninstall` |
-| The same folder | `palkit-state.json` while a profile is applied, and `Engine.ini.palkit-backup` | The state file goes with `remove`. The backup may be deleted. |
+| The same folder | `palkit-state.json` while a profile is applied, and `Engine.ini.palkit-backup` | Both go with `remove` if the file could be put back exactly. If the game rewrote it, the backup stays and `remove` says where. |
 
-It never writes to saves or game files, and never sends anything over the network.
+It never writes to saves or game files, and never sends anything to the internet. `palkit server` talks only to the server address you give it, and sends that server its admin password.
+
+A `session` also keeps a copy of your `Engine.ini` from before the test, as `Engine.ini.before` in the results folder.
 
 ## Restore a save copy
 
 palkit never restores saves for you.
 
-1. Close Palworld and turn off Steam Cloud for it.
+1. Close Palworld and turn off Steam Cloud for it. If you play on another PC too, copy its `SaveGames` folder first: its worlds may be newer.
 2. Run `palkit backup-saves --verify` to check the copy.
 3. Rename the current `SaveGames` folder. Do not delete it yet.
 4. Copy the folder from `save-backups` there and name it `SaveGames`.
-5. Start the game and check the world, then turn Steam Cloud on. If Steam reports a conflict, choose the local files.
+5. Start the game and check the world, then turn Steam Cloud on. If Steam reports a conflict, the local files are the copy you just restored, and the cloud files are the ones from before. Choose local only if you are sure you want the restored copy everywhere.

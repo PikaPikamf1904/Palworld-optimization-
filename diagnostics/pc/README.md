@@ -44,7 +44,7 @@ The check never advises turning a security feature off, and it does not read Mem
 
 ## Privacy
 
-The report leaves out user names, computer names, account ids, serial numbers, network details and full folder paths. As a last line of defence it also hides anything that looks like a path, an address, a mail address or a Steam id.
+The check does not read user names, computer names, account ids, serial numbers or network details. As a last line of defence the report also hides anything that looks like a folder path, an address, a mail address or a Steam id, and the names of the signed-in user and of this PC. Another person's name could still appear, for example in a program's name.
 
 ## Not tested
 

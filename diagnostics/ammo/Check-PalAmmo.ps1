@@ -3,8 +3,8 @@
   Collects facts about a Palworld installation for the infinite-ammo bug.
 .DESCRIPTION
   Read-only: it changes no game, save or Steam file. It writes one text report
-  next to this script. Names and account ids are left out, and config values that
-  look like paths, addresses or emails are hidden.
+  next to this script. Names and account ids are left out. Of the config files it
+  shows section and key names, and only values that are numbers or true/false.
 .EXAMPLE
   .\Check-PalAmmo.ps1 -Label brother
 .EXAMPLE
@@ -114,7 +114,10 @@ foreach ($name in 'Engine.ini', 'Game.ini', 'Input.ini') {
     $file = Join-Path $SavedPath "Config/Windows/$name"
     $lines = if (Test-Path -LiteralPath $file) {
         @(Get-Content -LiteralPath $file | Where-Object { $_.Trim() -and $_ -notmatch '^\s*[;#]' -and $_ -notmatch '^\+?Paths=' } |
-            ForEach-Object { $_ -replace '=(.*[\\/@].*|.*\d+\.\d+\.\d+\.\d+.*)$', '=(hidden)' })
+            ForEach-Object {
+                if ($_ -notmatch '=' -and $_ -notmatch '^\s*\[') { '(hidden)' }
+                else { $_ -replace '=(?!\s*(-?\d{1,9}(\.\d{1,9})?|true|false)\s*$).*$', '=(hidden)' }
+            })
     } else { @() }
     $facts["config.$name"] = if ($lines) { $lines -join ' | ' } else { 'empty or missing' }
 }

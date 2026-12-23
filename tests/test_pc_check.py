@@ -46,7 +46,7 @@ DROPPED = ['display_scale_pct', 'cpu_cores', 'cpu_threads', 'cpu_max_mhz', 'cpu_
 UNKNOWN = {key: None for key in HEALTHY}
 UNKNOWN.update(palworld_installed=False, game_settings=None)
 
-PRIVATE_VALUES = ["Alice", "ALICE-PC", STEAM_ID, "203.0.113.9", "SN-123456", "alice@example.com",
+PRIVATE_VALUES = ["Alice", "Bob", "Jones", "My Tools", "ALICE-PC", STEAM_ID, "203.0.113.9", "SN-123456", "alice@example.com",
                   "C:\\Users", "D:\\Games", "\\\\server", "AppData"]
 
 FINDING = re.compile(r"^\s*\d+\. \[(Confirmed|Likely|Worth checking)\] ", re.M)
@@ -166,7 +166,7 @@ class PcCheckTest(unittest.TestCase):
         private = dict(HEALTHY, user_name="Alice", computer_name="ALICE-PC", steam_last_owner=STEAM_ID,
                        profile_path="C:\\Users\\Alice\\AppData\\Local", ip_address="203.0.113.9",
                        serial_number="SN-123456", email="alice@example.com", game_drive="D:\\Games\\Palworld",
-                       gpu_names=["Intel(R) UHD Graphics \\\\server\\share from 203.0.113.9"])
+                       gpu_names=["Intel(R) UHD Graphics", "\\\\server\\share from 203.0.113.9", "C:\\Users\\Bob Jones\\My Tools\\x.exe"])
         output, report = self.run_check(private, "privacy")
         for secret in PRIVATE_VALUES:
             self.assertNotIn(secret, output)

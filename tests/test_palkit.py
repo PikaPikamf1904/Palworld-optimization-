@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import itertools
 import json
 import os
 import random
@@ -41,11 +42,15 @@ class Temp(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.dir = Path(folder.name)
+        lock = mock.patch.object(system, "LOCK", self.dir / "palkit.lock")
+        lock.start()
+        self.addCleanup(lock.stop)
 
     def write(self, name, text):
         path = self.dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8", newline="")
+        with open(path, "w", encoding="utf-8", newline="") as handle:  # write_text has no newline before Python 3.10
+            handle.write(text)
         return path
 
 
@@ -413,6 +418,89 @@ class ExactRestoreTest(Temp):
             self.assertEqual(ini.read_bytes(), raw)
 
 
+    def test_random_files_come_back(self):
+        """Exact bytes if nobody touched the file, the user's own lines if the game rewrote it."""
+        pick = random.Random(5)
+        keys, names = ("r.A", "r.B", "pal.C"), ("[ConsoleVariables]", "[consolevariables]", "[Core.System]", "[SystemSettings]")
+        for case in range(400):
+            lines = []
+            for _ in range(pick.randrange(9)):
+                key = pick.choice(keys)
+                lines.append(pick.choice((pick.choice(names), f"{key}={pick.randrange(3)}", f" {key.upper()} = {pick.randrange(3)}",
+                                          "", "; caf\u00e9", "+Paths=x")))
+            newline = pick.choice(("\n", "\r\n"))
+            raw = newline.join(lines).encode(pick.choice(("utf-8", "cp1252", "utf-16", "utf-8-sig")))
+            raw += pick.choice((b"", newline.encode())) if not raw.startswith(b"\xff") else b""
+            ini = self.dir / f"case{case}" / "Engine.ini"
+            ini.parent.mkdir()
+            existed = pick.random() > 0.05
+            if existed:
+                ini.write_bytes(raw)
+            before = profiles._decode(raw if existed else None)[0]
+            rewritten = pick.random() < 0.4
+            cut_off = pick.randrange(1, 6) if pick.random() < 0.4 else 0
+            fate = itertools.chain([mock.DEFAULT] * (cut_off - 1), [KeyboardInterrupt] if cut_off else [], itertools.repeat(mock.DEFAULT))
+            with mock.patch.object(profiles, "_replace", wraps=profiles._replace, side_effect=fate), \
+                    contextlib.suppress(KeyboardInterrupt):
+                for _ in range(pick.randrange(1, 3)):
+                    chosen = pick.sample(keys, pick.randrange(1, 4))
+                    profiles.apply(ini, [{"cvar": key, "value": pick.randrange(3)} for key in chosen])
+                if pick.random() < 0.3:
+                    profiles.remove(ini, pick.sample(keys, 1))
+            if rewritten and ini.exists():
+                text, bom, encoding = profiles._decode(ini.read_bytes())
+                ini.write_bytes(profiles._encode([line for line in text if line.strip()], bom, encoding))
+            with self.subTest(case=case, raw=raw, rewritten=rewritten, cut_off=cut_off):
+                self.assertEqual(profiles.remove(ini), [])
+                if not rewritten:
+                    self.assertEqual(ini.read_bytes() if ini.exists() else None, raw if existed else None)
+                after = profiles._decode(profiles._read(ini))[0]
+                self.assertEqual(sorted(profiles._content(after)), sorted(profiles._content(before)))
+                self.assertFalse((ini.parent / profiles.STATE_NAME).exists())
+
+    def test_own_duplicate_lines_survive_a_game_rewrite(self):
+        ini = self.write("Engine.ini", "[ConsoleVariables]\nr.One=7\nr.One = 8\nkeep=1\n")
+        profiles.apply(ini, [ProfileTest.ONE])
+        ini.write_text("[New]\ny=1\n" + ini.read_text())
+        profiles.remove(ini)
+        self.assertEqual(ini.read_text(), "[New]\ny=1\n[ConsoleVariables]\nr.One=7\nr.One = 8\nkeep=1\n")
+
+    def test_backup_goes_after_an_exact_undo_only(self):
+        ini = self.write("Engine.ini", "[A]\nx=1\n")
+        copy = self.dir / profiles.BACKUP_NAME
+        profiles.apply(ini, [ProfileTest.ONE])
+        profiles.remove(ini)
+        self.assertFalse(copy.exists())
+        profiles.apply(ini, [ProfileTest.ONE])
+        ini.write_text(ini.read_text() + "z=1\n")
+        profiles.remove(ini)
+        self.assertEqual(copy.read_text(), "[A]\nx=1\n")
+
+    def test_lost_record_is_said_and_keeps_the_good_copy(self):
+        ini = self.write("Engine.ini", "[A]\nx=1\n")
+        with mock.patch.object(system, "game_running", return_value=False), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            cli.main(["apply", "low-end", "--ini", str(ini)])
+            (self.dir / profiles.STATE_NAME).unlink()
+            cli.main(["remove", "--ini", str(ini)])
+            self.assertIn("no record that palkit wrote them", output.getvalue())
+            cli.main(["apply", "low-end", "--ini", str(ini)])
+        self.assertEqual((self.dir / profiles.BACKUP_NAME).read_text(), "[A]\nx=1\n")
+
+    def test_record_of_an_older_build_still_works(self):
+        ini = self.write("Engine.ini", "[ConsoleVariables]\npal.Two=0.5\nr.One=1\n")
+        self.write(profiles.STATE_NAME, json.dumps({"applied": {"r.One": {"value": "1", "previous": "7"},
+                                                                "pal.Two": {"value": "0.5", "previous": None}}}))
+        self.assertEqual(profiles.remove(ini), [])
+        self.assertEqual(ini.read_text(), "[ConsoleVariables]\nr.One=7\n")
+
+    def test_two_palkits_at_once_are_refused(self):
+        with system.only_one(), self.assertRaisesRegex(RuntimeError, "another window"), system.only_one():
+            pass
+        with system.only_one():
+            pass
+
+
 class FakePC:
     """A pretend Windows PC: Steam starts the game, the player presses the key, the game is quit."""
 
@@ -580,6 +668,21 @@ class SessionTest(Temp):
             self.assertEqual(cli.main(["uninstall", "--ini", str(ini)]), 0)
         self.assertEqual(ini.read_text(), "[A]\nx=1\n")
 
+    def test_own_change_between_two_evenings_is_said(self):
+        waits = iter([True] * 5 + [KeyboardInterrupt])
+
+        def wait(*_):
+            if next(waits, True) is KeyboardInterrupt:
+                raise KeyboardInterrupt
+            return True
+        pc, code = self.play(key=mock.Mock(wait=wait, label="F9"))
+        self.assertEqual(code, 130)
+        self.assertEqual((self.dir / "results/route/Engine.ini.before").read_text(), "[A]\nx=1\n")
+        pc.ini.write_text(pc.ini.read_text() + "[ConsoleVariables]\nr.Mine=3\n")
+        self.assertEqual(self.play("--resume")[1], 0)
+        said = [e for e in self.report()["incidents"] if "was changed since" in e["text"]]
+        self.assertEqual(len(said), 1)
+
     def test_order_is_balanced(self):
         order = session.make_order(["a", "b", "c"], 4, 1)
         for start in range(0, 12, 3):
@@ -638,7 +741,7 @@ class CheckTest(Temp):
         config = self.dir / "Config"
         config.mkdir()
         (config / "Engine.ini").write_text("")
-        (config / "GameUserSettings.ini").write_text("[A]\nFrameRateLimit=60.000000\nbUseVSync=False\n")
+        (config / "GameUserSettings.ini").write_text("[A]\nFrameRateLimit=60.000000\nMaxFPS=60fps\nbUseVSync=False\n")
         with contextlib.ExitStack() as patches:
             for name, value in (("find_library", steamapps), ("config_dir", config), ("build_id", "1"),
                                 ("game_running", True), ("on_battery", True), ("background_load", [("indexer", 30.0)]),
@@ -676,6 +779,12 @@ class BundleTest(Temp):
                 mock.patch.object(bundle.getpass, "getuser", return_value="someone"):
             got = bundle.scrub(text)
         self.assertEqual(got, "(home)/x (steam id) (address) on (name) by (name); someoneelse")
+        # Results from another PC: its account name is not this PC's.
+        for text, wanted in (('{"ini": "C:\\\\Users\\\\Alice Smith\\\\AppData"}', '{"ini": "C:\\\\Users\\\\(name)\\\\AppData"}'),
+                             ("D:\\users\\alice\\x,12", "D:\\users\\(name)\\x,12"), ("at /home/alice/kit", "at /home/(name)/kit"),
+                             ("alice@example.com, 10.0.0.5.", "(mail), (address)."), ("C:\\Users\\Public\\x", "C:\\Users\\Public\\x"),
+                             ("driver 32.0.101.7095, build 1.1.1.106792", "driver 32.0.101.7095, build 1.1.1.106792")):
+            self.assertEqual(bundle.scrub(text), wanted)
 
     def test_bundle_never_holds_saves(self):
         results = self.dir / "results" / "r"
@@ -781,6 +890,8 @@ class SystemTest(Temp):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "needs Linux")
     def test_linux_game_is_found_by_its_own_command(self):
+        if system.game_running():
+            self.skipTest("Palworld is running on this PC")
         for command, expected in ((["sleep", "9"], False), (["S:\\common\\Palworld-Win64-Shipping.exe", "9"], True)):
             with subprocess.Popen(command, executable=shutil.which("sleep")) as process:
                 time.sleep(0.1)

@@ -14,12 +14,16 @@ ALLOWED = (".csv", ".json", ".md", ".txt")
 
 
 def scrub(text):
-    """Remove the account name, PC name, Steam ids, addresses and home paths."""
+    """Remove the account and PC name, Steam ids, mail and network addresses, and names in home paths."""
     home = str(Path.home())
     for path in {home, home.replace("\\", "/"), home.replace("\\", "\\\\")}:
         text = text.replace(path, "(home)")
     text = re.sub(r"\b7656119\d{10}\b", "(steam id)", text)
-    text = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}:\d+\b", "(address)", text)
+    # Four numbers are more often an address than a version, so rather hide too much.
+    text = re.sub(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?!\w|\.\d)", "(address)", text)
+    text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "(mail)", text)
+    # Results may come from another PC, so its account name is not the one below.
+    text = re.sub(r"((?:\bUsers|/home)[\\/]{1,2})(?!Public\b)[^\\/\r\n\"',;:|<>]+", r"\1(name)", text, flags=re.I)
     for name in {getpass.getuser(), platform.node()}:
         if len(name) > 2 and name.lower() not in ("root", "user", "deck", "steamdeck", "localhost"):
             text = re.sub(rf"(?<![\w]){re.escape(name)}(?![\w])", "(name)", text, flags=re.I)

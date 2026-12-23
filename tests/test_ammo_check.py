@@ -27,7 +27,8 @@ class AmmoCheckTest(unittest.TestCase):
         self.put(f"Saved/SaveGames/{STEAM_ID}/AAAA/Players/0001.sav", "x")
         self.put(f"Saved/SaveGames/{STEAM_ID}/AAAA/backup/world/1/Level.sav", "x")
         self.put("Saved/Config/Windows/Engine.ini", "[Core.System]\nPaths=../x\n[ConsoleVariables]\nr.Test=1\n"
-                 "Host=203.0.113.9:8211\nDir=C:\\Users\\Someone\\x\n")
+                 "Host=203.0.113.9:8211\nDir=C:\\Users\\Someone\\x\nSteamID=76561190000000001\nPlayerName=Someone\n"
+                 "r.On=True\nActionMappings=(ActionName=\"Fire\",bShift=False)\nSomeone\n")
 
     def put(self, name, text):
         path = self.dir / name
@@ -52,7 +53,8 @@ class AmmoCheckTest(unittest.TestCase):
         output, text = self.collect("a")
         self.assertIn("No known mod files", output)
         for line in ("steam.buildid=123", "mods.loader_files=none", "worlds.count=1", "config.Game.ini=empty or missing",
-                     "config.Engine.ini=[Core.System] | [ConsoleVariables] | r.Test=1 | Host=(hidden) | Dir=(hidden)"):
+                     ("config.Engine.ini=[Core.System] | [ConsoleVariables] | r.Test=1 | Host=(hidden) | Dir=(hidden) | "
+                      "SteamID=(hidden) | PlayerName=(hidden) | r.On=True | ActionMappings=(hidden) | (hidden)")):
             self.assertIn(line, text)
         self.assertRegex(text, r"world1=level 4 KB, players 1, custom world settings no")
         after = self.snapshot()

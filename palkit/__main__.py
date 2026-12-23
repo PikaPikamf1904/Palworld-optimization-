@@ -1,6 +1,7 @@
 """Command line entry point: python -m palkit <command>."""
 
 import argparse
+import contextlib
 import getpass
 import json
 import os
@@ -40,6 +41,17 @@ def require_closed():
         raise profiles.ProfileError("close Palworld first; it reads and rewrites Engine.ini")
 
 
+def say_leftovers(ini):
+    """Tell the user about palkit values that no record covers."""
+    left = profiles.unrecorded(ini, profiles.load_config()["settings"])
+    if left:
+        print(f"{len(left)} line(s) in {ini} have palkit's value, but there is no record that palkit wrote them: "
+              f"{', '.join(left)}.\nIf you did not add them yourself, delete those lines.")
+    copy = ini.with_name(profiles.BACKUP_NAME)
+    if copy.exists():
+        print(f"A copy of the file from before palkit's last change is in {copy}. Delete it if the game runs fine.")
+
+
 def cmd_info(args):
     print(json.dumps(system.describe(), indent=2))
 
@@ -73,6 +85,7 @@ def cmd_remove(args):
     cvars = [item["cvar"] for item in profiles.resolve(profiles.load_config(), args.name)] if args.name else None
     kept = profiles.remove(ini, cvars)
     print("Removed." if not kept else f"Removed, but kept values you changed by hand: {', '.join(kept)}")
+    say_leftovers(ini)
 
 
 def cmd_status(args):
@@ -82,6 +95,7 @@ def cmd_status(args):
         print(f"{cvar}={wanted}  {state}")
     if not found:
         print("No palkit settings are applied.")
+        say_leftovers(ini_path(args))
 
 
 def cmd_verify(args):
@@ -152,7 +166,8 @@ def cmd_check(args):
 
 
 def cmd_bundle(args):
-    print(f"Saved {bundle.create(args.output)}\nIt has no saves, account names or Steam ids. Look inside before posting it.")
+    print(f"Saved {bundle.create(args.output)}\nIt has no saves. Your account and PC name, Steam ids, mail and network addresses "
+          "and names in folder paths were removed. Look inside before posting it.")
 
 
 def cmd_backup(args):
@@ -174,6 +189,7 @@ def cmd_uninstall(args):
     if args.ini or system.config_dir():
         kept = profiles.remove(ini_path(args))
         print("Every setting is undone." if not kept else f"Undone, except values you changed by hand: {', '.join(kept)}")
+        say_leftovers(ini_path(args))
     else:
         print("Palworld was not found, so there was no settings file to clean.")
     recorder.MANGOHUD_CONF.unlink(missing_ok=True)
@@ -344,7 +360,9 @@ def main(argv=None):
     try:
         if args.command is None:
             return menu()
-        args.function(args)
+        changes_settings = args.function in (cmd_apply, cmd_remove, cmd_uninstall, cmd_session)
+        with system.only_one() if changes_settings else contextlib.nullcontext():
+            args.function(args)
     except (KeyboardInterrupt, EOFError):
         print("\nStopped.", file=sys.stderr)
         return 130

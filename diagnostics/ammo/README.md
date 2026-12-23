@@ -38,7 +38,7 @@ If the report lists a **damaged record** for the affected gun, craft a new gun o
 | No ammo option exists in the server's default settings, so a world setting is unlikely | Settings file |
 | Base defenses use no ammo since v1.0. That is intended. | Patch notes |
 | Each gun has its own save record holding its loaded rounds | Read from a save written by v1.1.1 |
-| The server loads a damaged gun record, keeps it, and writes no warning | Tested: 8 of 9 deliberately damaged records survived a load and save. Synthetic damage, nobody online. |
+| The server loads a damaged gun record, keeps it, and writes no warning | Tested once by hand for this project: 8 of 9 deliberately damaged records survived a load and save. Synthetic damage, nobody online. |
 
 **Main suspect:** one gun's record is damaged. It would stay damaged forever, and only that world would be affected, which fits one of two identical laptops. **It is not proven**: nobody has seen such a record cause free ammo. The test above checks exactly this.
 
@@ -108,7 +108,7 @@ This is the strongest test, because the hardware matches.
 | Bug appears on your laptop | It is in the save |
 | Bug does not appear | It is his installation. Verify game files in Steam and retest. |
 
-Delete only that copied folder when finished, then turn Steam Cloud back on for both. If Steam reports a conflict, choose the local files.
+Delete only that copied folder when finished, then turn Steam Cloud back on for both. If Steam reports a conflict, choose the PC where you played last. "Local files" means the PC you are sitting at.
 
 ### Step 6: if you play together
 
