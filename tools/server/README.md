@@ -2,6 +2,11 @@
 
 Linux only, Python 3.9+, standard library. Results and method: `docs/server-performance.md`.
 
+> **Warning: `synthetic.py` changes the memory of a running test server.** It only does so to a
+> process the harness started itself, from a disposable copy. **Never use it on a live or public
+> server.** It is not a mod or an optimisation, and it is not in the release packages (nothing in
+> this folder is).
+
 **It only ever writes to copies it made itself** (marked `.palbench-disposable.json`). The clean
 install and your worlds are read, never written. Large game files are hard-linked; everything the
 server can write to is a real copy.

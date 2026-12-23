@@ -315,5 +315,39 @@ class SyntheticChanges(unittest.TestCase):
         self.refused(next(iter(synthetic.PATCHES)), ["no-such-change"])
 
 
+@unittest.skipUnless(LINUX, "the server harness is Linux only")
+class LongRun(unittest.TestCase):
+    def test_one_row_per_window_is_written_even_without_any_collection(self):
+        import argparse
+        import contextlib
+        import csv as csv_module
+
+        ticks = [(i / 60, 1000 / 60, 3.0, 1, 0) for i in range(1, 601)]
+        slow = [{"t": float(t), "cpu_s": 0.2 * t, "rss_kb": 1_000_000 + 10 * t} for t in range(11)]
+
+        @contextlib.contextmanager
+        def fake_launch(plan, name, out, options, record):
+            yield mock.Mock(), mock.Mock()
+
+        clock = iter([0.0, 0.0, 30.0, 70.0, 80.0, 130.0])  # start, then check and stamp per row
+        objects = mock.Mock()
+        objects.count.return_value = 5
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(bench, "launched", fake_launch), \
+                mock.patch.object(bench.mem, "find_frame_counter", return_value=0), \
+                mock.patch.object(bench.mem, "Objects", return_value=objects), \
+                mock.patch.object(bench.mem, "census", return_value={"objects": 4, "pal_characters": 2}), \
+                mock.patch.object(bench.sampler, "sample", return_value=(ticks, slow, [])), \
+                mock.patch.object(bench.time, "monotonic", lambda: next(clock)):
+            options = argparse.Namespace(minutes=2, warmup=0.0)
+            record = bench.soak({}, "baseline", Path(folder) / "out", options)
+            self.assertTrue(record["ok"], record.get("error"))
+            with open(Path(folder) / "out" / "soak.csv", newline="") as handle:
+                rows = list(csv_module.DictReader(handle))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual((rows[0]["pal_characters"], rows[1]["pal_characters"]), ("2", ""))
+        self.assertEqual(rows[0]["gc_tick_ms"], "")
+
+
 if __name__ == "__main__":
     unittest.main()
