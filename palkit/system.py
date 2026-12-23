@@ -9,7 +9,6 @@ import re
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -20,7 +19,9 @@ GAME_PROCESS = "Palworld-Win64-Shipping.exe"
 _PART = r"[^\\:\r\n\"'<>|,;()\[\]]"
 # Folder names may hold spaces. The last part ends at a space, except an account name straight after Users.
 WINDOWS_PATH = re.compile(rf"[A-Za-z]:\\(?:Users\\{_PART}+\\?)?(?:{_PART}+\\)*(?:(?!\s){_PART})*", re.I)
-LOCK = Path(tempfile.gettempdir()) / f"palkit-{getattr(os, 'getuid', int)()}.lock"
+# Not tempfile.gettempdir(): it writes a test file at every start, and fails when the disk is full.
+_TEMP = (os.environ.get("TEMP") or Path.home()) if os.name == "nt" else "/tmp"
+LOCK = Path(_TEMP) / f"palkit-{getattr(os, 'getuid', int)()}.lock"
 
 
 def _run(command, timeout=30):

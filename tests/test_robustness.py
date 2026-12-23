@@ -192,6 +192,15 @@ class CommandLine(Folder):
                 self.assertEqual(done.returncode, code, done.stderr + done.stdout)
                 self.assertIn(text, done.stderr + done.stdout)
 
+    def test_starts_when_no_temporary_file_can_be_made(self):
+        """A full disk must not stop palkit from starting, or the changes could not be undone."""
+        start = ("import tempfile, runpy, sys\n"
+                 "def full(*args, **kwargs): raise FileNotFoundError(2, 'No usable temporary directory found')\n"
+                 f"tempfile.gettempdir = full\nsys.path.insert(0, {str(ROOT)!r})\nsys.argv = ['palkit', 'list']\n"
+                 "runpy.run_module('palkit', run_name='__main__')")
+        done = subprocess.run([sys.executable, "-B", "-c", start], capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("low-end", done.stdout)
 
     def test_an_incomplete_package_says_so(self):
         for missing in ("palkit/stats.py", "palkit/ui.py", "config/settings.json"):
@@ -295,6 +304,11 @@ class Parsers(Folder):
             (run / "frames.csv").write_bytes(self.damage(rng, frames) if rng.random() < 0.3 else frames)
             (scenario / session.STATE).write_bytes(self.damage_json(rng, plan))
             self.check("report", lambda folder: report.to_markdown(report.compare(folder)), scenario)
+
+    def test_a_number_as_graphics_name_is_refused(self):
+        """Found by the fuzz test above with another seed."""
+        self.assertFalse(report._sound({"hardware": {"gpu": 7.5}}))
+        self.assertTrue(report._sound({"hardware": {"gpu": ["a", "b"]}, "background": [["z", 9.0]]}))
 
 
 if __name__ == "__main__":

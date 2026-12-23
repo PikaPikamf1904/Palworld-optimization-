@@ -19,7 +19,9 @@ PLAN = {"steps": [dict], "done": int, "incidents": [{"arm": str, "time": str, "t
 def _sound(system):
     """True if what meta.json says about the PC has the types this module expects."""
     busy, hardware = system.get("background") or [], system.get("hardware") or {}
-    return isinstance(hardware, dict) and profiles.fits(busy, [list]) and all(
+    if not isinstance(hardware, dict) or not isinstance(hardware.get("gpu") or "", (str, list)):
+        return False
+    return profiles.fits(busy, [list]) and all(
         len(row) == 2 and profiles.fits(row[0], str) and profiles.fits(row[1], (int, float)) for row in busy)
 
 
