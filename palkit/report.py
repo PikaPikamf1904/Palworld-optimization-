@@ -13,11 +13,21 @@ RESOURCES = {
     "gpu_shared_gb": ("Shared GPU memory", "GB"), "gpu_dedicated_gb": ("Dedicated GPU memory", "GB"),
     "vram_gb": ("VRAM used", "GB"), "gpu_temp_c": ("GPU temperature", "C"), "cpu_temp_c": ("CPU temperature", "C"),
 }
+PLAN = {"steps": [dict], "done": int, "incidents": [{"arm": str, "time": str, "text": str}]}
+
+
+def _sound(system):
+    """True if what meta.json says about the PC has the types this module expects."""
+    busy, hardware = system.get("background") or [], system.get("hardware") or {}
+    return isinstance(hardware, dict) and profiles.fits(busy, [list]) and all(
+        len(row) == 2 and profiles.fits(row[0], str) and profiles.fits(row[1], (int, float)) for row in busy)
 
 
 def load_run(folder):
     folder = Path(folder)
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    if not _sound(meta["system"]):
+        raise ValueError("meta.json is damaged")
     capture = captures.read_frames(folder / "frames.csv")
     resources = dict(capture["extra"])
     if (folder / "counters.csv").is_file():
@@ -51,10 +61,10 @@ def load_scenario(folder):
             if data.get("warmup") or data.get("discarded"):
                 continue
             run = load_run(meta.parent)
-        except (ValueError, OSError, KeyError) as error:
+        except (ValueError, OSError, KeyError, TypeError, AttributeError) as error:
             problems.append(f"{meta.parent.parent.name}/{meta.parent.name} skipped: {error}")
             continue
-        launch = data.get("launch") or run["name"]
+        launch = str(data.get("launch") or run["name"])
         launches.setdefault((meta.parent.parent.name, launch), []).append(run)
     arms = {}
     for (arm, _), laps in launches.items():
@@ -169,20 +179,26 @@ def compare(folder, baseline="vanilla"):
         result["arms"][arm] = entry
     state = Path(folder) / "session.json"
     if state.is_file():
-        plan = json.loads(state.read_text(encoding="utf-8"))
-        result["incidents"] = plan.get("incidents", [])
-        if plan.get("done", 0) < len(plan.get("steps", [])):
-            result["warnings"].insert(0, "The session is unfinished; continue it with --resume.")
+        try:
+            plan = json.loads(state.read_text(encoding="utf-8"))
+        except ValueError:
+            plan = None
+        if not profiles.fits(plan, PLAN):
+            result["warnings"].insert(0, "session.json is damaged, so crashes and repeated laps are not listed.")
+        else:
+            result["incidents"] = plan["incidents"]
+            if plan["done"] < len(plan["steps"]):
+                result["warnings"].insert(0, "The session is unfinished; continue it with --resume.")
     result["system"] = arms[baseline][0]["meta"]["system"]
     return result
 
 
 def to_markdown(result):
     system = result["system"]
-    hardware = system.get("hardware", {})
+    hardware = system.get("hardware") or {}
     gpu = hardware.get("gpu") or "unknown"
     lines = [f"# Benchmark: {result['scenario']}", "",
-             f"- CPU: {hardware.get('cpu') or 'unknown'}", f"- GPU: {gpu if isinstance(gpu, str) else '; '.join(gpu)}",
+             f"- CPU: {hardware.get('cpu') or 'unknown'}", f"- GPU: {gpu if isinstance(gpu, str) else '; '.join(map(str, gpu))}",
              f"- RAM: {hardware.get('ram_gb') or 'unknown'} GB", f"- OS: {hardware.get('os') or 'unknown'}",
              f"- Game build: {system.get('game_build_id') or 'unknown'}"]
     if system.get("proton"):

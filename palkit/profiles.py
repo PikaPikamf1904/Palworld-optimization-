@@ -27,13 +27,25 @@ class ProfileError(ValueError):
     """A profile or setting is invalid or cannot be applied."""
 
 
+def fits(value, shape):
+    """True if JSON read from a file has at least the parts, and the types, of `shape`."""
+    if isinstance(shape, dict):
+        return isinstance(value, dict) and all(key in value and fits(value[key], part) for key, part in shape.items())
+    if isinstance(shape, list):
+        return isinstance(value, list) and all(fits(item, shape[0]) for item in value)
+    return isinstance(value, shape) and (shape is bool or not isinstance(value, bool))
+
+
 def by_hand(arm):
     """True for arms that write no settings: the plain game, UE4SS, and anything the user switches."""
     return arm in ("vanilla", "framework") or arm.startswith("manual-")
 
 
 def load_config(path=CONFIG):
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ProfileError(f"{path} is missing or damaged. Extract the whole palkit package again") from error
     seen = set()
     for item in data["settings"]:
         for field in ("id", "cvar", "value", "goal", "visual_cost", "risk", "evidence"):
@@ -130,8 +142,11 @@ def _replace(path, data):
 
 
 def _require_writable(ini):
+    if ini.is_dir():
+        raise ProfileError(f"{ini} is a folder, not a file")
     if ini.exists() and not ini.stat().st_mode & stat.S_IWRITE:
-        raise ProfileError(f"{ini} is read-only. Clear 'Read-only' in its Properties, then try again")
+        fix = "Clear 'Read-only' in its Properties" if os.name == "nt" else f"Run: chmod u+w '{ini}'"
+        raise ProfileError(f"{ini} is read-only. {fix}, then try again")
 
 
 def _key(line):
@@ -166,17 +181,22 @@ def _load_state(ini):
     """What was applied, with the hashes of the original file and of every file written since."""
     path = ini.with_name(STATE_NAME)
     if not path.exists():
-        return {"applied": {}}
+        return {"applied": {}, "written": []}
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
         for cvar, entry in state["applied"].items():
             if not isinstance(entry["previous"], list):  # Written by 0.2.0 test builds before December 23.
                 entry["previous"] = [] if entry["previous"] is None else [f"{cvar}={entry['previous']}"]
+            if not fits(entry, {"value": str, "previous": [str]}) or not fits(entry.get("ours", []), [str]):
+                raise TypeError(f"the entry for {cvar} is wrong")
+        state = {"file": ini.name, "original": "unknown", "written": [], "own_section": True, **state}
+        if not fits(state, {"file": str, "original": (str, type(None)), "written": [(str, type(None))], "own_section": bool}):
+            raise TypeError("a part is wrong")
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ProfileError(f"{path} is damaged. Restore {BACKUP_NAME} over Engine.ini, then delete it") from error
-    if state.get("file", ini.name).lower() != ini.name.lower():
+    if state["file"].lower() != ini.name.lower():
         raise ProfileError(f"palkit's settings are in {state['file']} in the same folder. Remove them from that file first")
-    return {"original": "unknown", "written": [], "own_section": True, **state}
+    return state
 
 
 def _save_state(ini, state):
@@ -214,6 +234,7 @@ def apply(ini, settings):
         return
     _require_writable(ini)
     raw, state = _read(ini), _load_state(ini)
+    before = _read(ini.with_name(STATE_NAME))
     lines, bom, encoding = _decode(raw)
     if not state["applied"]:
         state.update(file=ini.name, original=_sha(raw), written=[], own_section=False)
@@ -238,9 +259,20 @@ def apply(ini, settings):
             state["own_section"] = True
     data = _encode(lines, bom, encoding)
     state["written"].append(_sha(data))
-    # State first: if writing the ini fails, removal still knows what to look for.
-    _save_state(ini, state)
-    _replace(ini, data)
+    record, backup = ini.with_name(STATE_NAME), ini.with_name(BACKUP_NAME)
+    try:
+        # State first: if palkit dies in between, removal still knows what to look for.
+        _save_state(ini, state)
+        _replace(ini, data)
+    except OSError:  # For example, a full disk. Nothing was applied, so the record must not say so.
+        with contextlib.suppress(OSError):
+            if before is not None:
+                _replace(record, before)
+            else:
+                record.unlink(missing_ok=True)
+                if raw is not None and _read(backup) == raw:
+                    backup.unlink()
+        raise
 
 
 def remove(ini, cvars=None):

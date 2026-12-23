@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import errno
 import getpass
 import json
 import os
@@ -10,21 +11,30 @@ import sys
 import time
 from pathlib import Path
 
-from . import (
-    TESTED_GAME_VERSION,
-    __version__,
-    ammo,
-    backup,
-    bundle,
-    captures,
-    checks,
-    profiles,
-    recorder,
-    report,
-    session,
-    system,
-    ui,
-)
+try:
+    from . import (
+        TESTED_GAME_VERSION,
+        __version__,
+        ammo,
+        backup,
+        bundle,
+        captures,
+        checks,
+        profiles,
+        recorder,
+        report,
+        session,
+        system,
+        ui,
+    )
+except (ImportError, SyntaxError) as error:
+    sys.exit(f"Error: this copy of palkit is incomplete or damaged. Extract the whole package again. ({error})")
+
+
+ADVICE = {
+    errno.ENOSPC: ".\nThe disk is full. Free some space, then try again",
+    errno.EACCES: ".\nThis account may not use that file or folder. Check its permissions, and that no other program has it open",
+}
 
 
 def ini_path(args):
@@ -371,7 +381,7 @@ def main(argv=None):
         print("\nStopped.", file=sys.stderr)
         return 130
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(f"Error: {error}{ADVICE.get(getattr(error, 'errno', None), '')}", file=sys.stderr)
         return 1
     return 0
 

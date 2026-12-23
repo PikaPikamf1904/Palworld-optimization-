@@ -42,19 +42,29 @@ def _plain(name, text):
         return "(this file was damaged, so it was left out)\n"
 
 
+def _texts():
+    """Yield (name in the zip, text), one file at a time."""
+    info = system.describe()
+    yield "check.txt", checks.to_text(checks.run(info)) + "\n"
+    yield "system.json", json.dumps(info, indent=2) + "\n"
+    yield "crashes.txt", "\n".join(system.crash_reports()) + "\n"
+    for path in sorted(recorder.RESULTS.rglob("*")):
+        if path.is_file() and path.suffix.lower() in ALLOWED:
+            yield ("results/" + path.relative_to(recorder.RESULTS).as_posix(),
+                   path.read_text(encoding="utf-8-sig", errors="replace"))
+    for path in sorted((recorder.ROOT / "diagnostics").rglob("Pal*-*.txt")):
+        yield "diagnostics/" + path.name, path.read_text(encoding="utf-8-sig", errors="replace")
+
+
 def create(target=None):
     """Write the bundle and return its path."""
     target = Path(target or recorder.ROOT / f"palkit-bundle-{datetime.datetime.now():%Y%m%d-%H%M%S}.zip")
-    files = {"check.txt": checks.to_text(checks.run()) + "\n",
-             "system.json": json.dumps(system.describe(), indent=2) + "\n",
-             "crashes.txt": "\n".join(system.crash_reports()) + "\n"}
-    for path in sorted(recorder.RESULTS.rglob("*")):
-        if path.is_file() and path.suffix.lower() in ALLOWED:
-            files["results/" + path.relative_to(recorder.RESULTS).as_posix()] = path.read_text(
-                encoding="utf-8-sig", errors="replace")
-    for path in sorted((recorder.ROOT / "diagnostics").rglob("Pal*-*.txt")):
-        files["diagnostics/" + path.name] = path.read_text(encoding="utf-8-sig", errors="replace")
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, text in files.items():
-            archive.writestr(scrub(name), scrub(_plain(name, text)).encode("utf-8", "replace"))
+    part = target.with_name(target.name + ".part")
+    try:
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, text in _texts():
+                archive.writestr(scrub(name), scrub(_plain(name, text)).encode("utf-8", "replace"))
+        part.replace(target)
+    finally:
+        part.unlink(missing_ok=True)  # Still there only if something failed.
     return target

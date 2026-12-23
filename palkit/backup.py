@@ -22,7 +22,13 @@ def _files(folder):
     """Every file, also behind links: a player may have moved a world to another drive."""
     def stop(error):
         raise error
-    return sorted(Path(place) / name for place, _, names in os.walk(folder, onerror=stop, followlinks=True) for name in names)
+    found = []
+    for place, folders, names in os.walk(folder, onerror=stop, followlinks=True):
+        for name in folders:
+            if Path(place, name).resolve() in (Path(place).resolve(), *Path(place).resolve().parents):
+                raise BackupError(f"the link {Path(place, name)} leads back to a folder it is in, so the saves cannot be copied")
+        found += (Path(place, name) for name in names)
+    return sorted(found)
 
 
 def _hashes(folder):

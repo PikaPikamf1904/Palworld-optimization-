@@ -12,6 +12,8 @@ from pathlib import Path
 from . import backup, captures, profiles, recorder, system, ui
 
 STATE = "session.json"
+PLAN = {"scenario": str, "arms": [str], "seconds": int, "laps": int, "ini": str, "done": int,
+        "steps": [{"arm": str, "warmup": bool}], "incidents": [{"arm": str, "time": str, "text": str}]}
 LAUNCH_WAIT = 300
 MAX_FAILURES = 3
 
@@ -82,10 +84,11 @@ class Session:
         folder = recorder.RESULTS / scenario
         try:
             plan = json.loads((folder / STATE).read_text(encoding="utf-8"))
-            plan["steps"][:plan["done"]], plan["ini"], plan["laps"], plan["seconds"], plan["incidents"]
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except (OSError, ValueError) as error:
             raise SessionError(f"there is no session to resume in {folder}") from error
-        if plan.get("scenario") != scenario:
+        if not profiles.fits(plan, PLAN):
+            raise SessionError(f"{folder / STATE} is damaged. Add --restart to set this test aside and begin again")
+        if plan["scenario"] != scenario:
             raise SessionError(f"'{scenario}' was set aside or renamed, so it cannot be resumed")
         return cls(folder, plan)
 
@@ -266,8 +269,9 @@ def _drop_launch(session, number):
     for meta in session.folder.glob("*/*/meta.json"):
         try:
             data = json.loads(meta.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            unwanted = str(data.get("launch", "")).startswith(f"{number:03d}-") and not data.get("discarded")
+        except (OSError, ValueError, AttributeError):
             continue  # Damaged by a power cut. The report leaves it out and says so.
-        if str(data.get("launch", "")).startswith(f"{number:03d}-") and not data.get("discarded"):
+        if unwanted:
             data["discarded"] = True
             meta.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

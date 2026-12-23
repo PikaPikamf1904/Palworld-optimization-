@@ -68,8 +68,8 @@ def loader_files(steamapps):
     return sorted({name for name in LOADER_FILES for place in folder.iterdir() if (place / name).is_file()})
 
 
-def run():
-    """Return [(what, state, text)]."""
+def run(info=None):
+    """Return [(what, state, text)]. `info` is system.describe(), if the caller has it already."""
     steamapps = system.find_library()
     folder = system.config_dir(steamapps)
     results = [("Python", OK if sys.version_info >= (3, 9) else FAIL, sys.version.split()[0])]
@@ -98,7 +98,7 @@ def run():
     vsync = [k for k, v in settings.items() if "vsync" in k.lower() and v.lower() == "true"]
     if capped or vsync:
         results.append(("FPS limit", WARN, "V-Sync is on" if vsync else f"the game is limited to {float(capped[0]):.0f} FPS"))
-    info = system.describe()
+    info = info or system.describe()
     made_up = frame_generation(settings, str(info["hardware"]))
     if made_up:
         results.append(("Generated frames", WARN, f"{made_up} is on. Turn it off to measure real frames"))

@@ -1,9 +1,9 @@
 """Robustness checks: damaged files, missing folders, refused writes, and a seeded fuzz of the parsers.
 
 Synthetic data only. Run: python3 -m unittest discover -s tests
-Known defects are NOT asserted here; see the robustness report instead.
 """
 
+import errno
 import json
 import os
 import random
@@ -17,7 +17,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from palkit import captures, profiles, recorder, report, session, system  # noqa: E402
+from palkit import backup, bundle, captures, profiles, recorder, report, session, system  # noqa: E402
 
 SETTING = [{"id": "x", "cvar": "r.Foo", "value": 2}]
 ORIGINALS = {  # table: (name, bytes of Engine.ini before palkit, or None for no file)
@@ -33,12 +33,17 @@ FUZZ_SEED = 20261223
 FUZZ_ROUNDS = 150
 
 
-def _parses(data):
-    try:
-        json.loads(data.decode("utf-8"))
-        return True
-    except ValueError:
-        return False
+def reshape(rng, value):
+    """Valid JSON of the wrong shape: one random part replaced by something else, or missing."""
+    if isinstance(value, (dict, list)) and value and rng.random() < 0.8:
+        value = value.copy()
+        key = rng.choice(list(value)) if isinstance(value, dict) else rng.randrange(len(value))
+        if rng.random() < 0.2:
+            del value[key]
+        else:
+            value[key] = reshape(rng, value[key])
+        return value
+    return rng.choice([None, True, -1, 10 ** 30, 1.5, "", "x", [], [1], ["x"], [None], {}, {"x": 1}])
 
 
 class Folder(unittest.TestCase):
@@ -91,6 +96,8 @@ class DamagedRecords(Folder):
         ("list instead of object", b"[1, 2]"),
         ("applied is a list", b'{"applied": [1]}'),
         ("null", b"null"),
+        ("no value", b'{"applied": {"r.Foo": {"previous": []}}}'),
+        ("written is text", b'{"applied": {"r.Foo": {"previous": [], "value": "1"}}, "written": "x"}'),
     ]
 
     def test_bad_state_file_gives_profile_error(self):
@@ -113,6 +120,40 @@ class RefusedWrites(Folder):
         with self.assertRaisesRegex(profiles.ProfileError, "read-only"):
             profiles.apply(ini, SETTING)
         self.assertEqual(ini.read_bytes(), ORIGINALS["plain"])
+
+    def test_a_full_disk_leaves_no_false_record(self):
+        ini, write = self.dir / "Engine.ini", profiles._replace
+        ini.write_bytes(ORIGINALS["plain"])
+
+        def full(path, data):
+            if path == ini:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            write(path, data)
+        with mock.patch.object(profiles, "_replace", full), self.assertRaises(OSError):
+            profiles.apply(ini, SETTING)
+        self.assertEqual([path.name for path in self.dir.iterdir()], ["Engine.ini"])
+        profiles.apply(ini, SETTING)
+        with mock.patch.object(profiles, "_replace", full), self.assertRaises(OSError):
+            profiles.apply(ini, [{"id": "y", "cvar": "r.New", "value": 1}])
+        self.assertEqual(list(profiles.status(ini)), ["r.Foo"])
+        profiles.remove(ini)
+        self.assertEqual(ini.read_bytes(), ORIGINALS["plain"])
+
+    def test_a_failed_bundle_leaves_no_file(self):
+        with mock.patch.object(bundle, "_texts", side_effect=OSError(errno.ENOSPC, "full")), self.assertRaises(OSError):
+            bundle.create(self.dir / "out.zip")
+        self.assertEqual(list(self.dir.iterdir()), [])
+
+    @unittest.skipIf(os.name == "nt", "making a link needs extra rights on Windows")
+    def test_a_link_that_loops_stops_the_backup_before_it_copies(self):
+        world = self.dir / "SaveGames" / "0" / "world"
+        world.mkdir(parents=True)
+        (world / "Level.sav").write_bytes(b"x")
+        (world / "loop").symlink_to(world.parent)
+        with mock.patch.object(system, "game_running", return_value=False), \
+                self.assertRaisesRegex(backup.BackupError, "loop leads back"):
+            backup.backup(self.dir / "SaveGames", self.dir / "copies")
+        self.assertFalse((self.dir / "copies").exists())
 
     @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
                      "needs POSIX permissions and a non-root user")
@@ -149,6 +190,20 @@ class CommandLine(Folder):
                 self.assertIn(text, done.stderr + done.stdout)
 
 
+    def test_an_incomplete_package_says_so(self):
+        for missing in ("palkit/stats.py", "palkit/ui.py", "config/settings.json"):
+            with self.subTest(missing=missing):
+                kit = self.dir / missing.replace("/", "-")
+                for name in ("palkit", "config"):
+                    shutil.copytree(ROOT / name, kit / name, ignore=shutil.ignore_patterns("__pycache__"))
+                (kit / missing).unlink()
+                done = subprocess.run([sys.executable, "-B", "-m", "palkit", "list"], cwd=kit, capture_output=True,
+                                      text=True, timeout=60)
+                self.assertEqual(done.returncode, 1)
+                self.assertNotIn("Traceback", done.stderr)
+                self.assertRegex(done.stderr, "Extract the whole (palkit )?package again")
+
+
 class Parsers(Folder):
     """Fuzz: random damage to valid files. Only the documented error types may escape."""
 
@@ -168,6 +223,9 @@ class Parsers(Folder):
             else:
                 data += bytes(rng.randrange(256) for _ in range(rng.randint(0, 40)))
         return bytes(data)
+
+    def damage_json(self, rng, value):
+        return json.dumps(reshape(rng, value)).encode() if rng.random() < 0.6 else self.damage(rng, json.dumps(value).encode())
 
     def check(self, label, call, path):
         try:
@@ -196,41 +254,42 @@ class Parsers(Folder):
 
     def test_fuzz_state_and_session_json(self):
         rng = random.Random(FUZZ_SEED + 2)
-        state = json.dumps({"applied": {"r.Foo": {"previous": [], "value": "2"}}, "written": []}).encode()
+        state = {"applied": {"r.Foo": {"previous": ["r.Foo=1"], "value": "2", "ours": ["2"]}}, "written": ["ab"],
+                 "file": "Engine.ini", "original": "ab", "own_section": True}
         ini = self.dir / "Engine.ini"
         ini.write_bytes(ORIGINALS["plain"])
         scenario_root = self.dir / "results"
-        plan = json.dumps({"scenario": "fuzz", "arms": ["vanilla"], "seconds": 5, "laps": 1, "ini": str(ini),
-                           "steps": [{"arm": "vanilla", "warmup": True}], "done": 0, "incidents": []}).encode()
+        plan = {"scenario": "fuzz", "arms": ["vanilla"], "seconds": 5, "laps": 1, "ini": str(ini),
+                           "steps": [{"arm": "vanilla", "warmup": True}], "done": 0, "incidents": []}
         for _ in range(FUZZ_ROUNDS):
-            (ini.parent / profiles.STATE_NAME).write_bytes(self.damage(rng, state))
-            if _parses((ini.parent / profiles.STATE_NAME).read_bytes()):
-                continue  # Valid JSON of the wrong shape is a known gap (see the robustness report), not fuzzed here.
+            record = ini.parent / profiles.STATE_NAME
+            record.write_bytes(self.damage_json(rng, state))
+            ini.write_bytes(ORIGINALS["plain"])
+            self.check("profiles.apply", lambda path: profiles.apply(path, SETTING), ini)
+            record.write_bytes(self.damage_json(rng, state))
             ini.write_bytes(ORIGINALS["plain"])
             self.check("profiles.status", profiles.status, ini)
             ini.write_bytes(ORIGINALS["plain"])
             self.check("profiles.remove", profiles.remove, ini)
             (scenario_root / "fuzz").mkdir(parents=True, exist_ok=True)
-            damaged = self.damage(rng, plan)
-            if _parses(damaged):
-                continue  # Same known gap: valid JSON of the wrong shape.
-            (scenario_root / "fuzz" / session.STATE).write_bytes(damaged)
+            (scenario_root / "fuzz" / session.STATE).write_bytes(self.damage_json(rng, plan))
             with mock.patch.object(recorder, "RESULTS", scenario_root):
-                self.check("Session.load", lambda _p: session.Session.load("fuzz"), None)
+                self.check("Session.load", lambda _: session.Session.load("fuzz").minutes, None)
 
     def test_fuzz_compare_folder(self):
         rng = random.Random(FUZZ_SEED + 3)
-        frames = b"fps,frametime,cpu_load\n" + b"".join(b"60,16.6,20\n" for _ in range(40))
-        meta = json.dumps({"system": {}, "launch": "a"}).encode()
+        frames = b"fps,frametime,cpu_load\n" + b"".join(b"60,16.6,20\n" for _ in range(120))
+        meta = {"system": {"hardware": {"cpu": "x", "gpu": ["y"]}, "background": [["z", 9.0]], "on_battery": False},
+                "launch": "a", "warmup": False}
+        plan = {"steps": [{"arm": "vanilla"}], "done": 0, "incidents": [{"arm": "vanilla", "time": "t", "text": "x"}]}
         scenario = self.dir / "scenario"
         run = scenario / "vanilla" / "run1"
         run.mkdir(parents=True)
-        for _ in range(FUZZ_ROUNDS // 3):
-            (run / "meta.json").write_bytes(self.damage(rng, meta))
-            (run / "frames.csv").write_bytes(self.damage(rng, frames))
-            if _parses((run / "meta.json").read_bytes()):
-                continue  # Valid JSON of the wrong shape is the known gap, not fuzzed here.
-            self.check("report.compare", lambda folder: report.compare(folder), scenario)
+        for _ in range(FUZZ_ROUNDS):
+            (run / "meta.json").write_bytes(self.damage_json(rng, meta))
+            (run / "frames.csv").write_bytes(self.damage(rng, frames) if rng.random() < 0.3 else frames)
+            (scenario / session.STATE).write_bytes(self.damage_json(rng, plan))
+            self.check("report", lambda folder: report.to_markdown(report.compare(folder)), scenario)
 
 
 if __name__ == "__main__":
