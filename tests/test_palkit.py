@@ -314,6 +314,7 @@ class ReportTest(Temp):
         self.assertEqual(result["warnings"], [])
         text = report.to_markdown(result)
         self.assertIn("| Average FPS (fps) |", text)
+        self.assertNotIn("None", text)
 
     def test_mixed_builds_and_bad_files_are_reported(self):
         self.run_files("vanilla", 1, 30)

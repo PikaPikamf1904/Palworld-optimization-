@@ -175,9 +175,9 @@ def to_markdown(result):
     hardware = system.get("hardware", {})
     gpu = hardware.get("gpu") or "unknown"
     lines = [f"# Benchmark: {result['scenario']}", "",
-             f"- CPU: {hardware.get('cpu')}", f"- GPU: {gpu if isinstance(gpu, str) else '; '.join(gpu)}",
-             f"- RAM: {hardware.get('ram_gb')} GB", f"- OS: {hardware.get('os')}",
-             f"- Game build: {system.get('game_build_id')}"]
+             f"- CPU: {hardware.get('cpu') or 'unknown'}", f"- GPU: {gpu if isinstance(gpu, str) else '; '.join(gpu)}",
+             f"- RAM: {hardware.get('ram_gb') or 'unknown'} GB", f"- OS: {hardware.get('os') or 'unknown'}",
+             f"- Game build: {system.get('game_build_id') or 'unknown'}"]
     if system.get("proton"):
         lines.append(f"- Proton: {system['proton']}")
     lines.append("")
