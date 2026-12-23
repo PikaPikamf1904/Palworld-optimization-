@@ -1,12 +1,12 @@
 """Find the game and describe the machine. Collects no names, serials or account ids."""
 
 import contextlib
-import csv
 import hashlib
 import json
 import os
 import platform
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,18 +23,14 @@ WINDOWS_PATH = re.compile(rf"[A-Za-z]:\\(?:Users\\{_PART}+\\?)?(?:{_PART}+\\)*(?
 LOCK = Path(tempfile.gettempdir()) / f"palkit-{getattr(os, 'getuid', int)()}.lock"
 
 
-def _try(command, timeout=30):
-    """Output of a system tool, or None if it failed."""
+def _run(command, timeout=30):
+    """Output of a system tool, or nothing if it failed."""
     try:
         # Windows tools answer in the console's code page, which can hold bytes Python cannot read.
         done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
-def _run(command, timeout=30):
-    return _try(command, timeout) or ""
+        return ""
+    return done.stdout if done.returncode == 0 else ""
 
 
 def steam_roots():
@@ -135,35 +131,55 @@ def launch_game():
     return True
 
 
+def _windows_processes():
+    """[(pid, program, CPU seconds used so far)], from one system call. It opens no program, so not the game either.
+
+    Starting a tool such as tasklist for this would take time from the game.
+    """
+    import ctypes
+    query, process_list, too_small = ctypes.WinDLL("ntdll").NtQuerySystemInformation, 5, 0xC0000004
+    size = ctypes.c_ulong(1 << 19)
+    for _ in range(10):  # The list can grow between two calls.
+        data = ctypes.create_string_buffer(size.value + 65536)
+        result = query(process_list, data, len(data), ctypes.byref(size)) & 0xFFFFFFFF
+        if result != too_small:
+            break
+    found, at, step = [], 0, result == 0
+    while step:
+        # SYSTEM_PROCESS_INFORMATION, 64-bit: user and kernel time at 40, the name at 56, the id at 80.
+        step, = struct.unpack_from("<I", data, at)
+        user, kernel, length, name, pid = struct.unpack_from("<qqH6xQ8xQ", data, at + 40)
+        found.append((pid, ctypes.wstring_at(name, length // 2) if name else "", (user + kernel) / 1e7))
+        at += step
+    if os.getpid() not in [pid for pid, _, _ in found]:  # A wrong "not running" could change settings in an open game.
+        raise RuntimeError("Windows could not say which programs are running, so palkit stopped. Try again")
+    return found
+
+
+def _cpu_seconds():
+    """{pid: (program, CPU seconds used so far)}."""
+    if IS_WINDOWS:
+        return {pid: (re.sub(r"\.exe$", "", name, flags=re.I), used) for pid, name, used in _windows_processes() if pid}
+    result, ticks = {}, os.sysconf("SC_CLK_TCK")
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            text = Path("/proc", pid, "stat").read_text(errors="replace")
+        except OSError:
+            continue
+        fields = text.rpartition(")")[2].split()
+        result[pid] = (text.partition("(")[2].rpartition(")")[0], (int(fields[11]) + int(fields[12])) / ticks)
+    return result
+
+
 def background_load(seconds=1.0):
     """Busiest other programs as [(name, percent of the whole CPU)]. Names only."""
-    cores = os.cpu_count() or 1
-    if IS_WINDOWS:
-        script = ("Get-CimInstance Win32_PerfFormattedData_PerfProc_Process|"
-                  "?{$_.Name -notin '_Total','Idle'}|sort PercentProcessorTime -Desc|select -First 12|"
-                  "%{$_.Name+','+$_.PercentProcessorTime}")
-        output = _run(["powershell", "-NoProfile", "-Command", script])
-        rows = [line.rsplit(",", 1) for line in output.splitlines() if "," in line]
-        usage = [(re.sub(r"#\d+$", "", name), float(value) / cores) for name, value in rows if value.isdigit()]
-    else:
-        def sample():
-            result = {}
-            for path in Path("/proc").glob("[0-9]*/stat"):
-                try:
-                    text = path.read_text()
-                except OSError:
-                    continue
-                fields = text.rpartition(")")[2].split()
-                result[path.parent.name] = (text.partition("(")[2].rpartition(")")[0], int(fields[11]) + int(fields[12]))
-            return result
-        first = sample()
-        time.sleep(seconds)
-        ticks = os.sysconf("SC_CLK_TCK") * seconds * cores / 100
-        usage = [(name, (used - first[pid][1]) / ticks) for pid, (name, used) in sample().items() if pid in first]
+    first, start = _cpu_seconds(), time.monotonic()
+    time.sleep(seconds)
+    share = 100 / ((time.monotonic() - start) * (os.cpu_count() or 1))
     total = {}
-    for name, percent in usage:
-        if not name.lower().startswith(("palworld", "python", "powershell", "wmiprvse", "presentmon", "typeperf")):
-            total[name] = total.get(name, 0.0) + percent
+    for pid, (name, used) in _cpu_seconds().items():
+        if pid in first and not name.lower().startswith(("palworld", "python", "presentmon", "typeperf")):
+            total[name] = total.get(name, 0.0) + (used - first[pid][1]) * share
     return [(name, round(value, 1)) for name, value in sorted(total.items(), key=lambda i: -i[1])[:5] if value >= 1.0]
 
 
@@ -220,37 +236,34 @@ def game_settings(path):
 
 
 def windows_pid(name):
-    # CSV output matters: the default table cuts names at 25 characters, and the game's has 27.
-    for attempt in range(3):
-        output = _try(["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"])
-        if output is not None:
-            break
-        if attempt == 2:  # Guessing "not running" could change settings while the game is open.
-            raise RuntimeError("Windows could not say which programs are running, so palkit stopped. Try again")
-        time.sleep(1)
-    for row in csv.reader(output.splitlines()):
-        if len(row) > 1 and row[0].lower() == name.lower():
-            return int(row[1])
-    return None
+    return next((pid for pid, program, _ in _windows_processes() if program.lower() == name.lower()), None)
 
 
 def windows_game_pid():
     return windows_pid(GAME_PROCESS)
 
 
-def game_running():
-    if IS_WINDOWS:
-        return windows_game_pid() is not None
+def _is_game(pid):
     # Kernel names are cut at 15 characters, so look at the command. Only its first word counts:
     # Steam and Proton helpers, or a terminal, can mention the game's name later on.
-    for path in Path("/proc").glob("[0-9]*/cmdline"):
-        try:
-            program = path.read_bytes().split(b"\0", 1)[0]
-        except OSError:
-            continue
-        if re.split(rb"[/\\]", program)[-1].lower() == GAME_PROCESS.lower().encode():
-            return True
-    return False
+    try:
+        program = Path("/proc", pid, "cmdline").read_bytes().split(b"\0", 1)[0]
+    except OSError:
+        return False
+    return re.split(rb"[/\\]", program)[-1].lower() == GAME_PROCESS.lower().encode()
+
+
+_last_game = None
+
+
+def game_running():
+    global _last_game
+    if IS_WINDOWS:
+        return windows_game_pid() is not None
+    # This is asked every second while a lap is recorded, so try the process found last time first.
+    if _last_game is None or not _is_game(_last_game):
+        _last_game = next(filter(_is_game, filter(str.isdigit, os.listdir("/proc"))), None)
+    return _last_game is not None
 
 
 def on_battery():

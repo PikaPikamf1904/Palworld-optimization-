@@ -10,8 +10,6 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 from . import captures, system, ui
@@ -59,7 +57,7 @@ def find_presentmon():
 
 def presentmon_command(exe, output, seconds):
     return [exe, "--process_name", system.GAME_PROCESS, "--output_file", str(output), "--timed", str(seconds),
-            "--terminate_after_timed", "--terminate_on_proc_exit", "--no_console_stats", "--session_name", "palkit", "--stop_existing_session"]
+            "--terminate_after_timed", "--terminate_on_proc_exit", "--no_console_stats", "--no_track_input", "--session_name", "palkit", "--stop_existing_session"]
 
 
 def counter_paths(pid):
@@ -77,19 +75,20 @@ _checked_counters = {}
 def usable_counters(pid):
     """Counters that exist on this PC. One bad path can stop typeperf from logging the others."""
     if pid not in _checked_counters:
+        good = {path for paths in _checked_counters.values() for path in paths}  # From earlier launches.
         try:
             started = [(path, subprocess.Popen(["typeperf", path, "-sc", "1"], stdout=subprocess.DEVNULL,
-                                               stderr=subprocess.DEVNULL)) for path in counter_paths(pid)]
+                                               stderr=subprocess.DEVNULL))
+                       for path in counter_paths(pid) if path not in good]
         except OSError:
             started = []  # typeperf is missing; frames can still be recorded
-        good = []
         for path, process in started:
             try:
                 if process.wait(timeout=15) == 0:
-                    good.append(path)
+                    good.add(path)
             except subprocess.TimeoutExpired:
                 process.kill()
-        _checked_counters[pid] = good
+        _checked_counters[pid] = [path for path in counter_paths(pid) if path in good]
     return _checked_counters[pid]
 
 
@@ -199,6 +198,7 @@ def check_mangohud_log(log, seconds):
 
 
 def _get(url, password, timeout=5):
+    import urllib.request
     token = base64.b64encode(f"admin:{password}".encode()).decode()
     request = urllib.request.Request(url, headers={"Authorization": f"Basic {token}"})
     with urllib.request.urlopen(request, timeout=timeout) as reply:
@@ -207,6 +207,7 @@ def _get(url, password, timeout=5):
 
 def sample_server(url, password, seconds, output, interval=1.0, actors=True):
     """Poll the REST API. Only counts are stored, never player names, ids or addresses."""
+    from urllib.error import HTTPError
     url = url.rstrip("/") + "/v1/api/"
     fields = ["seconds", "fps", "frame_ms", "players", "bases", "actors", "base_pals", "wild_pals", "uptime"]
     start = time.monotonic()
@@ -222,7 +223,7 @@ def sample_server(url, password, seconds, output, interval=1.0, actors=True):
                         units = [a.get("UnitType") for a in _get(url + "game-data", password)["ActorData"]]
                         row.update(actors=len(units), base_pals=units.count("BaseCampPal"),
                                    wild_pals=units.count("WildPal"))
-                    except urllib.error.HTTPError as error:
+                    except HTTPError as error:
                         if error.code == 401:
                             raise
                         actors = False
@@ -232,7 +233,7 @@ def sample_server(url, password, seconds, output, interval=1.0, actors=True):
                     writer.writeheader()
                 writer.writerow(row)
                 written += 1
-            except urllib.error.HTTPError as error:
+            except HTTPError as error:
                 if error.code == 401:
                     raise RecordError("the server rejected the admin password") from error
                 failures += 1

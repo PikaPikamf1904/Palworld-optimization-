@@ -1,5 +1,6 @@
 """Readers for PresentMon, CapFrameX-style, MangoHud, typeperf and server CSV files."""
 
+import collections
 import csv
 import math
 import statistics
@@ -35,12 +36,11 @@ def read_frames(path):
     header = None
     table = []
     for row in _rows(path):
-        lowered = [cell.strip().lower() for cell in row]
         if header is None:
+            lowered = [cell.strip().lower() for cell in row]
             if any(name in lowered for name in FRAME_COLUMNS):
                 header = lowered
-            continue
-        if len(row) >= len(header):
+        elif len(row) >= len(header):
             table.append(row)
     if header is None:
         raise CaptureError(f"{Path(path).name}: no frame-time column found")
@@ -61,16 +61,11 @@ def fade(samples):
 def _presentmon(header, table):
     column = header.index(next(name for name in FRAME_COLUMNS if name in header))
     # One game can own several swap chains; keep the busiest one.
-    if "swapchainaddress" in header:
-        chain = header.index("swapchainaddress")
-        counts = {}
-        for row in table:
-            key = (row[header.index("processid")], row[chain]) if "processid" in header else row[chain]
-            counts[key] = counts.get(key, 0) + 1
-        if counts:
-            best = max(counts, key=counts.get)
-            table = [r for r in table if
-                     ((r[header.index("processid")], r[chain]) if "processid" in header else r[chain]) == best]
+    owner = [header.index(name) for name in ("processid", "swapchainaddress") if name in header]
+    if table and "swapchainaddress" in header:
+        chains = [tuple(row[i] for i in owner) for row in table]
+        best = collections.Counter(chains).most_common(1)[0][0]
+        table = [row for row, chain in zip(table, chains) if chain == best]
     frames = []
     gpu_busy = []
     busy = next((header.index(n) for n in ("msgpubusy", "gpubusy", "msgpuactive") if n in header), None)

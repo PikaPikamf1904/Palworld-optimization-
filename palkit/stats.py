@@ -1,5 +1,6 @@
 """Frame-time statistics and run-to-run comparison."""
 
+import bisect
 import itertools
 import math
 import statistics
@@ -38,11 +39,15 @@ def low_fps(ordered, fraction):
 
 def count_stutters(frames, window=60):
     """Frames at least 2x, and 8 ms above, the median of the preceding frames."""
-    count = 0
+    count, recent = 0, sorted(frames[:10])  # The window stays sorted, so its median needs no new sort.
     for index in range(10, len(frames)):
-        base = statistics.median(frames[max(0, index - window):index])
-        if frames[index] >= 2 * base and frames[index] - base >= 8.0:
+        frame, middle = frames[index], len(recent) // 2
+        base = recent[middle] if len(recent) % 2 else (recent[middle - 1] + recent[middle]) / 2
+        if frame >= 2 * base and frame - base >= 8.0:
             count += 1
+        if index >= window:
+            del recent[bisect.bisect_left(recent, frames[index - window])]
+        bisect.insort(recent, frame)
     return count
 
 
@@ -69,9 +74,10 @@ def summarize(frames):
 
 def detect_cap(frames):
     """Return a common FPS cap when most frames sit on it, else None."""
+    ordered = sorted(frames)
     for cap in (30, 40, 45, 60, 72, 75, 90, 100, 120, 144, 165, 240):
         target = 1000.0 / cap
-        near = sum(abs(f - target) <= target * 0.03 for f in frames)
+        near = bisect.bisect_right(ordered, target * 1.03) - bisect.bisect_left(ordered, target * 0.97)
         if near >= 0.6 * len(frames):
             return cap
     return None

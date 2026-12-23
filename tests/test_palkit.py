@@ -423,6 +423,15 @@ class CounterTest(unittest.TestCase):
         self.assertEqual(len(good), len(recorder.counter_paths(1)) - 1)
         self.assertFalse([path for path in good if "Thermal" in path])
 
+    def test_the_next_launch_checks_only_what_can_have_changed(self):
+        with mock.patch.object(recorder, "_checked_counters", {}), mock.patch.object(recorder.subprocess, "Popen") as start:
+            start.return_value.wait.return_value = 0
+            recorder.usable_counters(1)
+            start.reset_mock()
+            self.assertEqual(recorder.usable_counters(2), recorder.counter_paths(2))
+        self.assertTrue(start.call_args_list)
+        self.assertTrue(all("pid_2_" in call.args[0][1] for call in start.call_args_list))
+
 
 class ExactRestoreTest(Temp):
     def test_bytes_are_identical_after_undo(self):
@@ -1083,22 +1092,32 @@ class SystemTest(Temp):
             text = system._run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\x90quilibr\\x82')"])
         self.assertIn("quilibr", text)
 
-    def test_windows_process_name_is_not_truncated(self):
-        listing = '"Palworld-Win64-Shipping.exe","4321","Console","1","9,000,000 K"\n'
-        with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system, "_try", return_value=listing) as run:
-            self.assertTrue(system.game_running())
-            self.assertIn("CSV", run.call_args[0][0])
-        with mock.patch.object(system, "IS_WINDOWS", True), \
-                mock.patch.object(system, "_try", return_value="INFO: No tasks are running.\n"):
-            self.assertIsNone(system.windows_game_pid())
+    def test_the_windows_game_is_found_by_its_whole_name(self):
+        running = [(4, "System", 0.0), (8, "Palworld.exe", 1.0), (4321, "palworld-win64-shipping.exe", 9.0)]
+        with mock.patch.object(system, "IS_WINDOWS", True):
+            with mock.patch.object(system, "_windows_processes", return_value=running):
+                self.assertEqual(system.windows_game_pid(), 4321)
+            with mock.patch.object(system, "_windows_processes", return_value=running[:2]):
+                self.assertFalse(system.game_running())
 
-    def test_an_unknown_answer_is_not_taken_for_a_closed_game(self):
-        with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system.time, "sleep"), \
-                mock.patch.object(system, "_try", side_effect=[None, "INFO: No tasks are running.\n"]):
-            self.assertFalse(system.game_running())
-        with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system.time, "sleep"), \
-                mock.patch.object(system, "_try", return_value=None), self.assertRaisesRegex(RuntimeError, "could not say"):
-            system.game_running()
+    @unittest.skipUnless(sys.platform == "win32", "needs Windows")
+    def test_the_windows_process_list_is_right(self):
+        with subprocess.Popen([sys.executable, "-c", "while True: pass"]) as busy:
+            time.sleep(1)
+            found = {pid: (name.lower(), used) for pid, name, used in system._windows_processes()}
+            busy.kill()
+        self.assertEqual(found[os.getpid()][0], Path(sys.executable).name.lower())
+        self.assertTrue(0.3 < found[busy.pid][1] < 3, found[busy.pid])
+        with mock.patch.object(system.os, "getpid", return_value=3), self.assertRaisesRegex(RuntimeError, "could not say"):
+            system._windows_processes()
+
+    def test_busy_programs_are_measured_over_the_same_time(self):
+        first = {1: ("game", 5.0), 2: ("indexer", 1.0), 3: ("python", 0.0)}
+        later = {1: ("game", 5.0), 2: ("indexer", 1.5), 3: ("python", 1.0), 4: ("new", 1.0)}
+        with mock.patch.object(system, "_cpu_seconds", side_effect=[first, later]), \
+                mock.patch.object(system.time, "monotonic", side_effect=[10.0, 12.0]), \
+                mock.patch.object(system.time, "sleep"), mock.patch.object(system.os, "cpu_count", return_value=5):
+            self.assertEqual(system.background_load(), [("indexer", 5.0)])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "needs Linux")
     def test_linux_game_is_found_by_its_own_command(self):
@@ -1108,6 +1127,9 @@ class SystemTest(Temp):
             with subprocess.Popen(command, executable=shutil.which("sleep")) as process:
                 time.sleep(0.1)
                 self.assertEqual(system.game_running(), expected)
+                with mock.patch.object(system.os, "listdir", side_effect=AssertionError("scanned every program")):
+                    if expected:
+                        self.assertTrue(system.game_running())  # The one from last time is still there.
                 process.kill()
         self.assertFalse(system.game_running())
 
