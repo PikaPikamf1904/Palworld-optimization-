@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import (
@@ -103,7 +104,9 @@ def cmd_record(args):
         log = recorder.newest_mangohud_log()
         if log is None:
             raise recorder.RecordError("no MangoHud log found; run 'palkit steamos' first")
+        recorder.check_mangohud_log(log, args.seconds)
         folder = recorder.import_log(log, args.scenario, args.arm, args.warmup)
+        print(f"Newest log: {log.name}, finished {time.strftime('%d %b %H:%M', time.localtime(log.stat().st_mtime))}")
     print(f"Saved {folder}")
 
 

@@ -180,6 +180,18 @@ def finished_mangohud_log(after, quiet=3.0):
     return log if log and time.time() - log.stat().st_mtime > quiet else None
 
 
+def check_mangohud_log(log, seconds):
+    """Refuse a log that is still being written, over a day old, or too short."""
+    age = time.time() - log.stat().st_mtime
+    if age <= 3:
+        raise RecordError("MangoHud is still recording. Try again when it has finished")
+    if age > 24 * 3600:
+        raise RecordError(f"the newest log, {log.name}, is over a day old. Use 'palkit import' if you want it")
+    covered = sum(captures.read_frames(log)["frames"]) / 1000
+    if covered < 0.9 * seconds:
+        raise RecordError(f"the log covers only {covered:.0f} of {seconds} seconds")
+
+
 def _get(url, password, timeout=5):
     token = base64.b64encode(f"admin:{password}".encode()).decode()
     request = urllib.request.Request(url, headers={"Authorization": f"Basic {token}"})

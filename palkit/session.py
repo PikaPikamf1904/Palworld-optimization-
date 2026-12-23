@@ -135,9 +135,7 @@ def _record_lap(session, step, launch, key, prepared):
         if not system.game_running():
             raise GameClosed
         time.sleep(1)
-    seconds = sum(captures.read_frames(log)["frames"]) / 1000
-    if seconds < 0.9 * plan["seconds"]:
-        raise recorder.RecordError(f"the log covers only {seconds:.0f} of {plan['seconds']} seconds")
+    recorder.check_mangohud_log(log, plan["seconds"])
     recorder.import_log(log, plan["scenario"], step["arm"], step["warmup"], info=prepared, launch=launch)
 
 

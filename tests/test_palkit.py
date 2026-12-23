@@ -692,6 +692,18 @@ class RecorderTest(Temp):
         self.assertNotIn("SECRET", path.read_text())
         self.assertEqual(captures.read_counters(path)["ram_available_gb"], 2)
 
+    def test_record_refuses_unfinished_and_short_logs(self):
+        log = self.write("a.csv", "os,cpu\nx,y\nfps,frametime,elapsed\n" + "50,20,1\n" * 200)
+        with self.assertRaisesRegex(recorder.RecordError, "still recording"):
+            recorder.check_mangohud_log(log, 4)
+        os.utime(log, (time.time() - 10,) * 2)
+        with self.assertRaisesRegex(recorder.RecordError, "only 4 of 60 seconds"):
+            recorder.check_mangohud_log(log, 60)
+        recorder.check_mangohud_log(log, 4)
+        os.utime(log, (time.time() - 90000,) * 2)
+        with self.assertRaisesRegex(recorder.RecordError, "over a day old"):
+            recorder.check_mangohud_log(log, 4)
+
     def test_growing_mangohud_log_is_left_alone(self):
         log = self.write("a.csv", "x")
         with mock.patch.object(recorder, "MANGOHUD_LOGS", self.dir):
