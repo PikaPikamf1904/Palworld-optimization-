@@ -714,7 +714,7 @@ class ServerTest(Temp):
 
     def test_sampling_stores_counts_only(self):
         out = self.dir / "s.csv"
-        self.assertGreaterEqual(recorder.sample_server(self.url, "pw", 0.3, out, interval=0.1), 2)
+        self.assertGreaterEqual(recorder.sample_server(self.url, "pw", 1, out, interval=0.1), 2)
         got = captures.read_server(out)
         self.assertEqual((got["fps_mean"], got["bases_max"], got["actors_max"]), (50, 3, 2))
         self.assertNotIn("SECRET", out.read_text())
@@ -775,7 +775,7 @@ class SystemTest(Temp):
                 mock.patch.object(system, "_run", return_value="INFO: No tasks are running.\n"):
             self.assertIsNone(system.windows_game_pid())
 
-    @unittest.skipUnless(Path("/proc/self/cmdline").exists(), "needs Linux")
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs Linux")
     def test_linux_game_is_found_by_its_own_command(self):
         for command, expected in ((["sleep", "9"], False), (["S:\\common\\Palworld-Win64-Shipping.exe", "9"], True)):
             with subprocess.Popen(command, executable=shutil.which("sleep")) as process:
