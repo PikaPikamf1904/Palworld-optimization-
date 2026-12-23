@@ -370,6 +370,22 @@ class ReportTest(Temp):
             report.compare(self.dir / "route")
 
 
+class CounterTest(unittest.TestCase):
+    def test_missing_typeperf_does_not_stop_recording(self):
+        with mock.patch.object(recorder, "_checked_counters", {}), \
+                mock.patch.object(recorder.subprocess, "Popen", side_effect=FileNotFoundError):
+            self.assertEqual(recorder.usable_counters(1), [])
+
+    def test_only_working_counters_are_kept(self):
+        def start(command, **_):
+            return mock.Mock(wait=lambda timeout: int("Thermal" in command[1]))
+        with mock.patch.object(recorder, "_checked_counters", {}), \
+                mock.patch.object(recorder.subprocess, "Popen", side_effect=start):
+            good = recorder.usable_counters(1)
+        self.assertEqual(len(good), len(recorder.counter_paths(1)) - 1)
+        self.assertFalse([path for path in good if "Thermal" in path])
+
+
 class ExactRestoreTest(Temp):
     def test_bytes_are_identical_after_undo(self):
         settings = profiles.resolve(profiles.load_config(), "low-end")

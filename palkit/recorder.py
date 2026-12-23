@@ -76,8 +76,11 @@ _checked_counters = {}
 def usable_counters(pid):
     """Counters that exist on this PC. One bad path can stop typeperf from logging the others."""
     if pid not in _checked_counters:
-        started = [(path, subprocess.Popen(["typeperf", path, "-sc", "1"], stdout=subprocess.DEVNULL,
-                                           stderr=subprocess.DEVNULL)) for path in counter_paths(pid)]
+        try:
+            started = [(path, subprocess.Popen(["typeperf", path, "-sc", "1"], stdout=subprocess.DEVNULL,
+                                               stderr=subprocess.DEVNULL)) for path in counter_paths(pid)]
+        except OSError:
+            started = []  # typeperf is missing; frames can still be recorded
         good = []
         for path, process in started:
             try:
