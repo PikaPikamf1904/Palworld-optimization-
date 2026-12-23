@@ -23,7 +23,7 @@ def load_run(folder):
     if (folder / "counters.csv").is_file():
         resources.update(captures.read_counters(folder / "counters.csv"))
     return {"name": folder.name, "meta": meta, "metrics": stats.summarize(capture["frames"]),
-            "cap": stats.detect_cap(capture["frames"]), "resources": resources, "laps": 1}
+            "cap": stats.detect_cap(capture["frames"]), "resources": resources, "laps": 1, "systems": [meta["system"]]}
 
 
 def _merge_laps(laps):
@@ -38,6 +38,7 @@ def _merge_laps(laps):
         resources[key] = min(values) if key in lowest else statistics.fmean(values)
     metrics = {key: statistics.fmean(lap["metrics"][key] for lap in laps) for key in laps[0]["metrics"]}
     return dict(laps[0], metrics=metrics, resources=resources, laps=len(laps),
+                systems=[system for lap in laps for system in lap["systems"]],
                 cap=next((lap["cap"] for lap in laps if lap["cap"]), None))
 
 
@@ -81,41 +82,44 @@ def check_validity(arms):
     warnings = []
     runs = [run for group in arms.values() for run in group]
 
-    def differs(label, getter, groups=(runs,)):
-        if any(len({json.dumps(getter(run), sort_keys=True) for run in group}) > 1 for group in groups):
+    def seen(group, key):
+        """Every value of one fact in all laps of these runs."""
+        return {json.dumps(system.get(key), sort_keys=True) for run in group for system in run["systems"]}
+
+    def differs(label, key, groups=(runs,)):
+        if any(len(seen(group, key)) > 1 for group in groups):
             warnings.append(f"{label} differs between runs.")
 
-    differs("Game build", lambda r: r["meta"]["system"].get("game_build_id"))
-    differs("Hardware, driver or power plan", lambda r: r["meta"]["system"].get("hardware"))
-    differs("Proton version", lambda r: r["meta"]["system"].get("proton"))
+    differs("Game build", "game_build_id")
+    differs("Hardware, driver or power plan", "hardware")
+    differs("Proton version", "proton")
     # An arm switched by hand may change them on purpose, but never within one arm.
     by_hand = any(arm.startswith("manual-") for arm in arms)
-    differs("In-game graphics settings", lambda r: r["meta"]["system"].get("game_settings"),
-            arms.values() if by_hand else (runs,))
+    differs("In-game graphics settings", "game_settings", arms.values() if by_hand else (runs,))
     if len({run["laps"] for run in runs}) > 1:
         warnings.append("Some launches have fewer laps than others.")
     if slowed_down(arms):
         warnings.append("Runs got slower as the session went on. Suspect heat or a filling memory; let the PC rest.")
     typical = statistics.median(run["metrics"]["seconds"] for run in runs)
-    baseline_ini = {r["meta"]["system"].get("engine_ini_sha") for r in arms.get("vanilla", [])} - {None}
-    menus = {arm: {json.dumps(r["meta"]["system"].get("game_settings"), sort_keys=True) for r in group}
-             for arm, group in arms.items()}
+    baseline_ini = seen(arms.get("vanilla", []), "engine_ini_sha") - {"null"}
+    menus = {arm: seen(group, "game_settings") for arm, group in arms.items()}
     for arm, group in arms.items():
         if arm.startswith("manual-") and menus[arm] == menus.get("vanilla"):
             warnings.append(f"The game's settings file is the same for '{arm}' and vanilla. That is fine for a launch "
                             "option such as DirectX 12. For a menu setting it means the switch was not made.")
-        if not profiles.by_hand(arm) and baseline_ini & {
-                r["meta"]["system"].get("engine_ini_sha") for r in group}:
+        if not profiles.by_hand(arm) and baseline_ini & seen(group, "engine_ini_sha"):
             warnings.append(f"'{arm}' has the same Engine.ini as vanilla, so its settings were probably not applied.")
-        if len({r["meta"]["system"].get("engine_ini_sha") for r in group}) > 1:
+        if len(seen(group, "engine_ini_sha")) > 1:
             warnings.append(f"Engine.ini changed between runs of '{arm}'.")
         if len(group) < stats.MIN_RUNS:
             warnings.append(f"'{arm}' has {len(group)} run(s); {stats.MIN_RUNS} are needed for a verdict.")
+        if len(group) > stats.MAX_RUNS:
+            warnings.append(f"'{arm}' has {len(group)} runs. Verdicts use the first {stats.MAX_RUNS}.")
         for run in group:
             label = f"{arm}/{run['name']}"
             if abs(run["metrics"]["seconds"] - typical) > 0.1 * typical:
                 warnings.append(f"{label} lasted {run['metrics']['seconds']:.0f} s; most runs lasted {typical:.0f} s.")
-            if run["meta"]["system"].get("on_battery"):
+            if any(system.get("on_battery") for system in run["systems"]):
                 warnings.append(f"{label} ran on battery power.")
             if run["cap"]:
                 warnings.append(f"{label} looks capped at {run['cap']} FPS, which hides gains.")
@@ -126,10 +130,13 @@ def check_validity(arms):
             for key, part in (("cpu_speed_fade", "CPU"), ("gpu_speed_fade", "GPU")):
                 if heat.get(key, 1) < 0.9:
                     warnings.append(f"{label}: {part} speed fell {1 - heat[key]:.0%} during the run; check heat.")
-            busy = [f"{name} {percent:.0f}%" for name, percent in run["meta"]["system"].get("background") or []
-                    if percent >= 5]
+            busy = {}
+            for name, percent in (row for system in run["systems"] for row in system.get("background") or []):
+                if percent >= 5:
+                    busy[name] = max(percent, busy.get(name, 0))
             if busy:
-                warnings.append(f"{label}: other programs were busy: {', '.join(busy)}.")
+                names = ", ".join(f"{name} {percent:.0f}%" for name, percent in busy.items())
+                warnings.append(f"{label}: other programs were busy: {names}.")
             speed = run["resources"].get("cpu_performance_pct")
             others = [r["resources"].get("cpu_performance_pct") for r in runs]
             others = [v for v in others if v]

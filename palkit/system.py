@@ -17,16 +17,24 @@ from . import APP_ID
 
 IS_WINDOWS = sys.platform == "win32"
 GAME_PROCESS = "Palworld-Win64-Shipping.exe"
+_PART = r"[^\\:\r\n\"'<>|,;()\[\]]"
+# Folder names may hold spaces. The last part ends at a space, except an account name straight after Users.
+WINDOWS_PATH = re.compile(rf"[A-Za-z]:\\(?:Users\\{_PART}+\\?)?(?:{_PART}+\\)*(?:(?!\s){_PART})*", re.I)
 LOCK = Path(tempfile.gettempdir()) / f"palkit-{getattr(os, 'getuid', int)()}.lock"
 
 
-def _run(command, timeout=30):
+def _try(command, timeout=30):
+    """Output of a system tool, or None if it failed."""
     try:
         # Windows tools answer in the console's code page, which can hold bytes Python cannot read.
         done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
-        return ""
-    return done.stdout if done.returncode == 0 else ""
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _run(command, timeout=30):
+    return _try(command, timeout) or ""
 
 
 def steam_roots():
@@ -90,9 +98,25 @@ def crash_reports(since=0.0):
         if path.stat().st_mtime <= since:
             continue
         match = re.search(r"<ErrorMessage>(.*?)</ErrorMessage>", path.read_text(encoding="utf-8", errors="replace"), re.S)
-        text = re.sub(r"[A-Za-z]:\\[^\s\]]+", "(path)", match.group(1).strip()) if match else ""
+        text = WINDOWS_PATH.sub("(path)", match.group(1).strip()) if match else ""
         found.append(text[:300] or "no message")
     return found
+
+
+def other_account():
+    """True if this window runs under another Windows account than the one that is signed in."""
+    if not IS_WINDOWS:
+        return False
+    import ctypes
+    from ctypes import wintypes
+    name, size = wintypes.LPWSTR(), wintypes.DWORD()
+    this_session, user_name = wintypes.DWORD(0xFFFFFFFF), 5
+    if not ctypes.windll.wtsapi32.WTSQuerySessionInformationW(None, this_session, user_name, ctypes.byref(name),
+                                                              ctypes.byref(size)):
+        return False
+    signed_in = name.value or ""
+    ctypes.windll.wtsapi32.WTSFreeMemory(name)
+    return signed_in.lower() not in ("", os.environ.get("USERNAME", signed_in).lower())
 
 
 def launch_game():
@@ -197,7 +221,13 @@ def game_settings(path):
 
 def windows_pid(name):
     # CSV output matters: the default table cuts names at 25 characters, and the game's has 27.
-    output = _run(["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"])
+    for attempt in range(3):
+        output = _try(["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"])
+        if output is not None:
+            break
+        if attempt == 2:  # Guessing "not running" could change settings while the game is open.
+            raise RuntimeError("Windows could not say which programs are running, so palkit stopped. Try again")
+        time.sleep(1)
     for row in csv.reader(output.splitlines()):
         if len(row) > 1 and row[0].lower() == name.lower():
             return int(row[1])

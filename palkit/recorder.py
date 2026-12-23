@@ -1,6 +1,7 @@
 """Capture runs: PresentMon and typeperf on Windows, MangoHud on SteamOS, REST for servers."""
 
 import base64
+import contextlib
 import csv
 import datetime
 import json
@@ -158,7 +159,7 @@ def import_log(path, scenario, arm, warmup=False, info=None, launch=None):
     return folder
 
 
-def write_mangohud_config(seconds, autostart):
+def write_mangohud_config(seconds, autostart=None):
     """Write a private MangoHud config and return the Steam launch options."""
     MANGOHUD_LOGS.mkdir(exist_ok=True)
     lines = [f"output_folder={MANGOHUD_LOGS}", f"log_duration={seconds}", "log_interval=0", "toggle_logging=Shift_L+F2",
@@ -210,9 +211,7 @@ def sample_server(url, password, seconds, output, interval=1.0, actors=True):
     fields = ["seconds", "fps", "frame_ms", "players", "bases", "actors", "base_pals", "wild_pals", "uptime"]
     start = time.monotonic()
     failures = written = 0
-    with open(output, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fields)
-        writer.writeheader()
+    with contextlib.ExitStack() as opened:
         while (elapsed := time.monotonic() - start) < seconds:
             try:
                 data = _get(url + "metrics", password)
@@ -228,6 +227,9 @@ def sample_server(url, password, seconds, output, interval=1.0, actors=True):
                             raise
                         actors = False
                         print("game-data is off; start the server with -enable-gamedata-api to log Pal counts.")
+                if not written:  # Only now, so a wrong address cannot empty an older file.
+                    writer = csv.DictWriter(opened.enter_context(open(output, "w", newline="", encoding="utf-8")), fields)
+                    writer.writeheader()
                 writer.writerow(row)
                 written += 1
             except urllib.error.HTTPError as error:

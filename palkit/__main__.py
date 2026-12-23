@@ -47,8 +47,7 @@ def say_leftovers(ini):
     if left:
         print(f"{len(left)} line(s) in {ini} have palkit's value, but there is no record that palkit wrote them: "
               f"{', '.join(left)}.\nIf you did not add them yourself, delete those lines.")
-    copy = ini.with_name(profiles.BACKUP_NAME)
-    if copy.exists():
+    for copy in sorted(ini.parent.glob(profiles.BACKUP_NAME + "*")):
         print(f"{copy} is an older copy of the file, from before palkit changed it. Delete it if all is well.")
 
 
@@ -378,4 +377,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    ui.stop_like_ctrl_c()
     sys.exit(main())

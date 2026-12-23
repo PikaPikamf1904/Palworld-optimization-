@@ -342,7 +342,10 @@ import palkit.__main__ as cli
 from palkit import recorder, system
 AUTOSTART = 8  # the stand-in logs from 8 s after launch, so the lap has started first
 original = recorder.write_mangohud_config
-recorder.write_mangohud_config = lambda secs, autostart=None: original(int(secs), AUTOSTART)
+def with_autostart(*args, **named):
+    original(*args, **named)  # exactly as palkit calls it, so a wrong call shows up here
+    return original(args[0], AUTOSTART)
+recorder.write_mangohud_config = with_autostart
 def launch_stand_in():
     command = original(int(seconds), AUTOSTART).replace("%command%", f"{stand_in} {vk}")
     subprocess.Popen(["timeout", "30", "bash", "-c", command], start_new_session=True,

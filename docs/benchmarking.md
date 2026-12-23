@@ -25,7 +25,7 @@ What you do for each launch:
 
 Three beeps mean a recording failed; press F9 to repeat it. On Linux press **Left Shift + F2** instead. There are no beeps in the game; the terminal shows each finished recording.
 
-Two arms are 11 launches, **about 55 minutes**. Ctrl+C stops safely. `--resume` continues later, and the menu offers it too.
+Two arms are 11 launches, **about 55 minutes**. Ctrl+C stops safely. So does closing the window, if the game is closed first. `--resume` continues later, and the menu offers it too.
 
 An arm can be `vanilla`, `framework`, a profile, or a single setting from `.\palkit list`:
 

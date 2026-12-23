@@ -12,6 +12,8 @@ Python and PresentMon are included. Nothing else is needed.
 
 Recording frames needs administrator rights, and Windows asks for them when you choose **Benchmark a profile**. To avoid being asked, add your account to the "Performance Log Users" group and sign in again.
 
+**Administrator rights:** if Windows asks for the password of a *different* account, do not enter it. palkit would then look at that person's game settings, not yours. Use the group above instead. palkit's check stops you if this happens.
+
 - If Windows asks for **another person's password**, use that group instead. Otherwise the kit runs as the other person and cannot find your game settings.
 - On a Windows that is not in English, frame times work but CPU, GPU and memory data may be missing. The kit says so.
 
@@ -48,7 +50,7 @@ Nothing is installed in the system, so SteamOS updates do not affect it. If you 
 | Place | What | Undone by |
 |---|---|---|
 | Palworld's `Engine.ini` | The settings of the profile you apply | `remove` or `uninstall` |
-| The same folder | `palkit-state.json` while a profile is applied, and `Engine.ini.palkit-backup` | Both go with `remove` if the file could be put back exactly. If the game rewrote it, the backup stays and `remove` says where. |
+| The same folder | `palkit-state.json` while a profile is applied, and `Engine.ini.palkit-backup` | Both go with `remove` if the file could be put back exactly. If the game rewrote it, the backup stays and `remove` says where. An older backup is never overwritten: it gets a number, such as `Engine.ini.palkit-backup-1`. |
 
 It never writes to saves or game files, and never sends anything to the internet. `palkit server` talks only to the server address you give it, and sends that server its admin password.
 

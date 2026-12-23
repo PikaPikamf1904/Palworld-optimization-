@@ -26,14 +26,14 @@ SHELL = shutil.which("powershell") or shutil.which("pwsh")
 GUN, SPARE, WEAPONS, BAG = 1, 2, 10, 11
 
 
-def world(loaded=30, carried=100, gun_record=True, spare=7, wear=0):
+def world(loaded=30, carried=100, gun_record=True, spare=7, wear=0, friend=5000):
     records = [saves.weapon(SPARE, "Handgun", spare), saves.armor(3, "ClothArmor")]
     if gun_record:
         records.append(saves.weapon(GUN, "AssaultRifle", loaded, ["Skill_A"], 500.0 - wear))
     return saves.level(records, {
         WEAPONS: [saves.slot(0, 1, "AssaultRifle", GUN), saves.slot(1, 1, "Handgun", SPARE)],
         BAG: [saves.slot(0, carried, "AssaultRifleBullet"), saves.slot(1, 5, "Wood"), saves.slot(2, 1, "ClothArmor", 3)],
-        99: [saves.slot(0, 5000, "AssaultRifleBullet")]})
+        99: [saves.slot(0, friend, "AssaultRifleBullet")]})
 
 
 class SaveTest(unittest.TestCase):
@@ -64,6 +64,35 @@ class SaveTest(unittest.TestCase):
     def test_chest_ammo_is_not_counted(self):
         _, result = self.verdict(20, 100)
         self.assertEqual((result["loaded"], result["carried"]), ([37, 27], [100, 100]))
+
+    def test_somebody_else_in_the_world(self):
+        """Two players: 1 tests, 2 is a friend whose ammo is in container 99."""
+        def judge(before, after):
+            folder = self.pair(before, after)
+            for part in ("before", "after"):
+                (folder / part / "Players" / "2.sav").write_bytes(saves.player(98, 99))
+            return ammo.judge(folder, 10)
+        idle = judge(world(), world(20, 100))
+        self.assertTrue(idle["verdict"].startswith("NORMAL"))  # A friend who did nothing does not matter.
+        self.assertIn("2 players", ammo.to_text(idle))
+        both = judge(world(), world(30, 100, wear=5, friend=4990))
+        self.assertIn("2 players changed", both["verdict"])
+
+    def test_whole_world_is_not_judged(self):
+        folder = self.pair(world(), world(friend=4990))
+        for file in folder.rglob("1.sav"):
+            file.unlink()
+        self.assertIn("UNCLEAR: there is no player file", ammo.judge(folder, 10)["verdict"])
+
+    def test_damaged_zip_and_save_are_explained(self):
+        (self.dir / "cut.zip").write_bytes(b"PK\x03\x04 cut off")
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            self.assertEqual(cli.main(["ammo-check", str(self.dir / "cut.zip")]), 1)
+        self.assertIn("damaged or not finished", error.getvalue())
+        whole = world()
+        with self.assertRaisesRegex(savefile.SaveError, "damaged"):
+            savefile.decompress(whole[:20] + b"\xff" * 30 + whole[50:])
 
     def test_missing_record_is_reported(self):
         _, result = self.verdict(gun_record=False)

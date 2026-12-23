@@ -2,6 +2,7 @@
 
 import io
 import zipfile
+import zlib
 from pathlib import Path
 
 from . import savefile
@@ -14,11 +15,14 @@ class _Copy:
         self.files = {}
         path = Path(path)
         if path.is_file() and path.suffix.lower() == ".zip":
-            with zipfile.ZipFile(path) as archive:
-                for name in archive.namelist():
-                    if name.lower().endswith((".sav", ".txt")):
-                        # Windows PowerShell 5.1 writes backslashes into zip names.
-                        self.files[name.replace("\\", "/")] = archive.read(name)
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    for name in archive.namelist():
+                        if name.lower().endswith((".sav", ".txt")):
+                            # Windows PowerShell 5.1 writes backslashes into zip names.
+                            self.files[name.replace("\\", "/")] = archive.read(name)
+            except (zipfile.BadZipFile, zlib.error, EOFError) as error:
+                raise savefile.SaveError(f"{path} is damaged or not finished. Ask for it again") from error
         elif path.is_dir():
             for file in path.rglob("*"):
                 if file.suffix.lower() in (".sav", ".txt") and "backup" not in file.relative_to(path).parts:
@@ -33,11 +37,23 @@ class _Copy:
         if len(levels) != 1:
             raise savefile.SaveError(f"expected one Level.sav{' in ' + part if part else ''}, found {len(levels)}")
         world = savefile.read_world(savefile.decompress(chosen[levels[0]]))
-        containers = {}
+        players = {}
         for name in sorted(n for n in chosen if "players" in n.lower().split("/") and n.lower().endswith(".sav")):
             if "_dps" not in name.lower():
-                containers.update(savefile.read_player_containers(savefile.decompress(chosen[name])))
-        return world, containers
+                file = name.lower().rsplit("/", 1)[-1]
+                players[file] = savefile.read_player_containers(savefile.decompress(chosen[name]))
+        return world, players
+
+
+def _together(players):
+    return {container: place for containers in players.values() for container, place in containers.items()}
+
+
+def _active(worlds):
+    """Players whose weapons or ammo changed between the two copies."""
+    names = sorted(set().union(*(players for _, players in worlds)))
+    return [name for name in names if len({repr(savefile.summarize(world, players[name])) if players.get(name) else ""
+                                           for world, players in worlds}) > 1]
 
 
 def _rounds(summary):
@@ -46,16 +62,18 @@ def _rounds(summary):
 
 def inspect(path):
     """Describe one world copy, for `palkit ammo-check` without a before/after pair."""
-    world, containers = _Copy(path).world("")
-    return {"summary": savefile.summarize(world, containers), "problems": savefile.find_problems(world)}
+    world, players = _Copy(path).world("")
+    return {"summary": savefile.summarize(world, _together(players)), "problems": savefile.find_problems(world)}
 
 
 def judge(path, shots):
     """Compare before/ and after/. Returns a dict with a plain-language verdict."""
     copy = _Copy(path)
     states = {}
-    for part in ("before", "after"):
-        world, containers = copy.world(part)
+    worlds = [copy.world(part) for part in ("before", "after")]
+    active = _active(worlds)
+    for part, (world, players) in zip(("before", "after"), worlds):
+        containers = _together({name: players.get(name, {}) for name in active} if active else players)
         problems = savefile.find_problems(world)
         states[part] = {"summary": savefile.summarize(world, containers), "problems": problems,
                         "his": [p for p in problems if p["container"] in containers]}
@@ -68,7 +86,13 @@ def judge(path, shots):
     # Firing wears a weapon down, which shows that the shots reached the save.
     worn = sorted({w["item"] for w in after["weapons"]
                    if w["id"] in earlier and w["durability"] < earlier[w["id"]]["durability"]})
-    if used == shots:
+    if not all(players for _, players in worlds):
+        verdict = ("UNCLEAR: there is no player file in this copy, so the ammo of the whole world was counted, chests and "
+                   "all. Copy the complete world folder.")
+    elif len(active) > 1:
+        verdict = (f"UNCLEAR: the weapons or ammo of {len(active)} players changed, so nobody can say who fired. "
+                   "Repeat the test alone in the world.")
+    elif used == shots:
         verdict = (f"NORMAL IN THE SAVE: {shots} rounds were used, as expected. If the number on screen did not move, "
                    "it is only a display problem.")
     elif used == 0 and not worn:
@@ -83,7 +107,7 @@ def judge(path, shots):
     else:
         verdict = (f"UNCLEAR: the total changed by {-used:+d}, not -{shots}. Ammo was probably picked up, crafted, "
                    "stored or dropped, or another number of shots was fired. Repeat the test.")
-    return {"verdict": verdict, "loaded": loaded, "carried": carried, "weapons": changes, "worn": worn, "broken": states["after"]["his"],
+    return {"verdict": verdict, "players": len(worlds[1][1]), "loaded": loaded, "carried": carried, "weapons": changes, "worn": worn, "broken": states["after"]["his"],
             "ammo": {k: (before["ammo"].get(k, 0), after["ammo"].get(k, 0))
                      for k in sorted(set(before["ammo"]) | set(after["ammo"]))},
             "problems": states["after"]["problems"],
@@ -94,6 +118,9 @@ def judge(path, shots):
 def to_text(result):
     out = io.StringIO()
     print(result["verdict"], "\n", file=out)
+    if result["players"] > 1:
+        print(f"This world has {result['players']} players. The numbers below are for whoever used or gained ammo. If that "
+              "was not the person testing, the result means nothing.\n", file=out)
     print(f"Rounds in weapons: {result['loaded'][0]} -> {result['loaded'][1]}", file=out)
     print(f"Rounds carried:    {result['carried'][0]} -> {result['carried'][1]}", file=out)
     for item, (first, last) in result["ammo"].items():

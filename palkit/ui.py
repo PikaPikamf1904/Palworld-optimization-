@@ -1,6 +1,9 @@
 """Prompts, beeps and a start key that works while the game has focus."""
 
+import atexit
+import signal
 import sys
+import threading
 import time
 
 KEYS = {f"F{n}": 0x6F + n for n in range(1, 13)}
@@ -18,6 +21,35 @@ def beep(count=1):
 
 def say(text):
     print(text, flush=True)
+
+
+def stop_like_ctrl_c():
+    """Closing the window, signing out or shutting down stops palkit as Ctrl+C does, so it still cleans up."""
+    if sys.platform == "win32":
+        import ctypes
+        import ctypes.wintypes
+        finished = threading.Event()
+        atexit.register(finished.set)
+
+        @ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.DWORD)
+        def on_event(event):
+            if event == 0:
+                return False  # Ctrl+C itself. Python handles it.
+            signal.raise_signal(signal.SIGINT)
+            finished.wait(4.5)  # Windows ends the program when this returns, or after 5 seconds.
+            return True
+        stop_like_ctrl_c.keep = on_event  # Windows calls it later, so it must not be freed.
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(on_event, True)
+        return
+    # nohup sets SIGHUP to "ignore", which must stay so.
+    numbers = [n for n in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(n) is not signal.SIG_IGN]
+
+    def on_signal(*_):
+        for number in numbers:
+            signal.signal(number, signal.SIG_IGN)  # A second one must not cut the clean-up short.
+        raise KeyboardInterrupt
+    for number in numbers:
+        signal.signal(number, on_signal)
 
 
 def run_as_admin(path):

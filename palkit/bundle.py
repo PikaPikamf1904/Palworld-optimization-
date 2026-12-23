@@ -25,9 +25,21 @@ def scrub(text):
     # Results may come from another PC, so its account name is not the one below.
     text = re.sub(r"((?:\bUsers|/home)[\\/]{1,2})(?!Public\b)[^\\/\r\n\"',;:|<>]+", r"\1(name)", text, flags=re.I)
     for name in {getpass.getuser(), platform.node()}:
-        if len(name) > 2 and name.lower() not in ("root", "user", "deck", "steamdeck", "localhost"):
+        if not name.isascii():  # Chinese or Japanese names stand between other letters without a space.
+            text = re.sub(re.escape(name), "(name)", text, flags=re.I)
+        elif len(name) > 2 and name.lower() not in ("root", "user", "deck", "steamdeck", "localhost"):
             text = re.sub(rf"(?<![\w]){re.escape(name)}(?![\w])", "(name)", text, flags=re.I)
     return text
+
+
+def _plain(name, text):
+    """JSON can spell letters as \\u00f6, which would hide a name from scrub()."""
+    if not name.lower().endswith(".json"):
+        return text
+    try:
+        return json.dumps(json.loads(text), indent=1, ensure_ascii=False) + "\n"
+    except ValueError:
+        return "(this file was damaged, so it was left out)\n"
 
 
 def create(target=None):
@@ -44,5 +56,5 @@ def create(target=None):
         files["diagnostics/" + path.name] = path.read_text(encoding="utf-8-sig", errors="replace")
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, text in files.items():
-            archive.writestr(scrub(name), scrub(text))
+            archive.writestr(scrub(name), scrub(_plain(name, text)).encode("utf-8", "replace"))
     return target

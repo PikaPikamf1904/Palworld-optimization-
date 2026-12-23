@@ -7,7 +7,9 @@ The game rewrites Engine.ini and drops comments, so what was applied is tracked
 in a small state file beside it rather than with marker comments.
 """
 
+import contextlib
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -87,14 +89,33 @@ def _newline(lines):
     return "\r\n" if any(line.endswith("\r\n") for line in lines) else "\n"
 
 
+def _real(path):
+    """The file itself if `path` is a link, so the link stays a link."""
+    return path.resolve() if path.is_symlink() else path
+
+
+def _copy_access(path, temp):
+    """Keep owner and permissions. A new file gets the owner of its folder, even if palkit runs as root."""
+    if os.name == "nt":
+        return  # There, a file takes its permissions from the folder.
+    there = path.exists()
+    info = (path if there else path.parent).stat()
+    if there:
+        os.chmod(temp, stat.S_IMODE(info.st_mode))
+    with contextlib.suppress(OSError):
+        os.chown(temp, info.st_uid, info.st_gid)
+
+
 def _replace(path, data):
     """Replace a file atomically so a crash or power cut cannot leave it half written."""
+    path = _real(path)
     temp = path.with_name(f"{path.name}.{os.getpid()}.palkit-tmp")
     try:
         with open(temp, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        _copy_access(path, temp)
         for attempt in range(10):
             try:
                 os.replace(temp, path)
@@ -153,6 +174,8 @@ def _load_state(ini):
                 entry["previous"] = [] if entry["previous"] is None else [f"{cvar}={entry['previous']}"]
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ProfileError(f"{path} is damaged. Restore {BACKUP_NAME} over Engine.ini, then delete it") from error
+    if state.get("file", ini.name).lower() != ini.name.lower():
+        raise ProfileError(f"palkit's settings are in {state['file']} in the same folder. Remove them from that file first")
     return {"original": "unknown", "written": [], "own_section": True, **state}
 
 
@@ -193,10 +216,13 @@ def apply(ini, settings):
     raw, state = _read(ini), _load_state(ini)
     lines, bom, encoding = _decode(raw)
     if not state["applied"]:
-        state.update(original=_sha(raw), written=[], own_section=False)
+        state.update(file=ini.name, original=_sha(raw), written=[], own_section=False)
         backup = ini.with_name(BACKUP_NAME)
         # If the record was lost, the file still holds palkit's values and the older copy is the better one.
         if raw is not None and not (backup.exists() and unrecorded(ini, settings)):
+            if backup.exists() and _read(backup) != raw:  # It may hold lines that exist nowhere else.
+                numbered = (backup.with_name(f"{BACKUP_NAME}-{n}") for n in itertools.count(1))
+                backup.rename(next(name for name in numbered if not name.exists()))
             _replace(backup, raw)
     for item in settings:
         cvar, value = item["cvar"], str(item["value"])
@@ -244,13 +270,15 @@ def remove(ini, cvars=None):
             restored = original  # Only blank lines differ.
         elif raw is None or (everything and state["original"] is None and not _content(lines)):
             restored = None
+    state["written"].append(_sha(restored))
+    if not everything:
+        _save_state(ini, state)  # Before the file, so that a power cut in between leaves a file palkit still knows.
     if restored is not None:
         _replace(ini, restored)
     elif ini.exists():
-        ini.unlink()  # There was no Engine.ini before.
+        _real(ini).unlink()  # There was no Engine.ini before.
     for cvar in chosen:
         del state["applied"][cvar]
-    state["written"].append(_sha(restored))
     _save_state(ini, state)
     if everything and original is not None and restored == original:
         backup.unlink()

@@ -73,6 +73,8 @@ def run():
     steamapps = system.find_library()
     folder = system.config_dir(steamapps)
     results = [("Python", OK if sys.version_info >= (3, 9) else FAIL, sys.version.split()[0])]
+    if system.other_account():
+        results.append(("Account", FAIL, "this window runs under another account. See 'Administrator rights' in INSTALL.md"))
     build = system.build_id(steamapps)
     if build is None:
         results.append(("Game", FAIL, "Palworld was not found in any Steam library"))

@@ -17,6 +17,7 @@ METRICS = {
 }
 HITCH_MS = 50.0
 MIN_RUNS = 4
+MAX_RUNS = 10
 MIN_EFFECT = 0.02
 ALPHA = 0.05
 
@@ -107,6 +108,8 @@ def permutation_p(a, b):
 def judge(metric, baseline, candidate):
     """Compare two arms on one metric. Each argument is a list of per-run values."""
     higher_is_better = METRICS[metric][2]
+    # Exact enumeration explodes past this size; runs beyond it add little.
+    baseline, candidate = baseline[:MAX_RUNS], candidate[:MAX_RUNS]
     base_mean = statistics.fmean(baseline)
     cand_mean = statistics.fmean(candidate)
     change = (cand_mean - base_mean) / base_mean if base_mean else None
@@ -114,8 +117,7 @@ def judge(metric, baseline, candidate):
     if min(len(baseline), len(candidate)) < MIN_RUNS:
         result["verdict"] = "not enough runs"
         return result
-    # Exact enumeration explodes past this size; runs beyond it add little.
-    result["p"] = permutation_p(baseline[:10], candidate[:10])
+    result["p"] = permutation_p(baseline, candidate)
     small = change is not None and abs(change) < MIN_EFFECT
     if result["p"] >= ALPHA or small or cand_mean == base_mean:
         result["verdict"] = "no clear difference"

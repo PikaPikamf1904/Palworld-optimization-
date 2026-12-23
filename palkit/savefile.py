@@ -24,9 +24,12 @@ def decompress(data):
     size, packed = struct.unpack_from("<II", data, start) if len(data) >= start + 12 else (0, 0)
     magic, kind, body = data[start + 8:start + 11], data[start + 11:start + 12], data[start + 12:]
     if magic == b"PlZ":
-        raw = zlib.decompress(body)
-        if kind == b"2":
-            raw = zlib.decompress(raw)
+        try:
+            raw = zlib.decompress(body)
+            if kind == b"2":
+                raw = zlib.decompress(raw)
+        except zlib.error as error:
+            raise SaveError("the save cannot be unpacked; the file is damaged") from error
     elif magic == b"PlM":
         try:
             import ooz

@@ -3,10 +3,11 @@
 import datetime
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 
-from . import system
+from . import profiles, system
 
 ROOT = Path(__file__).resolve().parent.parent
 BACKUPS = ROOT / "save-backups"
@@ -17,9 +18,16 @@ class BackupError(RuntimeError):
     """The saves could not be copied or the copy does not match."""
 
 
+def _files(folder):
+    """Every file, also behind links: a player may have moved a world to another drive."""
+    def stop(error):
+        raise error
+    return sorted(Path(place) / name for place, _, names in os.walk(folder, onerror=stop, followlinks=True) for name in names)
+
+
 def _hashes(folder):
     result = {}
-    for path in sorted(folder.rglob("*")):
+    for path in _files(folder):
         if path.is_file() and path.name != MANIFEST:
             with open(path, "rb") as handle:
                 digest = hashlib.sha256()
@@ -45,6 +53,13 @@ def verify(folder):
     return sorted(name for name, digest in wanted.items() if have.get(name) != digest)
 
 
+def _is_copy(folder, files):
+    try:
+        return json.loads((folder / MANIFEST).read_text(encoding="utf-8"))["files"] == files and not verify(folder)
+    except (OSError, ValueError, KeyError, TypeError, BackupError):
+        return False  # For example, a list cut off by a power cut. A new copy is made.
+
+
 def backup(source=None, target=None):
     """Copy SaveGames. Returns (folder, True when a new copy was needed)."""
     source, target = source or system.save_dir(), Path(target or BACKUPS)
@@ -59,7 +74,7 @@ def backup(source=None, target=None):
     if not files:
         raise BackupError("the save folder is empty")
     last = newest(target)
-    if last and json.loads((last / MANIFEST).read_text(encoding="utf-8"))["files"] == files and not verify(last):
+    if last and _is_copy(last, files):
         return last, False
     size = sum((source / name).stat().st_size for name in files)
     target.mkdir(parents=True, exist_ok=True)
@@ -70,5 +85,5 @@ def backup(source=None, target=None):
     if _hashes(folder) != files:
         raise BackupError(f"the copy in {folder} does not match the saves; do not rely on it")
     # Written last: a folder without it is an unfinished backup.
-    (folder / MANIFEST).write_text(json.dumps({"files": files}, indent=1) + "\n", encoding="utf-8")
+    profiles._replace(folder / MANIFEST, (json.dumps({"files": files}, indent=1) + "\n").encode("utf-8"))
     return folder, True

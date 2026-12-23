@@ -251,7 +251,11 @@ def run(session, launch_game=True, key_name="F9", save_backup=True):
                 session.save()
     finally:
         # An open game rewrites Engine.ini on exit, so removing now could be undone.
-        if system.game_running():
+        try:
+            still_open = system.game_running()
+        except RuntimeError:
+            still_open = True
+        if still_open:
             ui.say("\nClose Palworld, then run 'palkit remove' to finish cleaning up.")
         else:
             profiles.remove(ini)

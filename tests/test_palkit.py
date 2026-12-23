@@ -7,6 +7,7 @@ import json
 import os
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -21,7 +22,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from palkit import __main__ as cli
-from palkit import backup, bundle, captures, checks, profiles, recorder, report, session, stats, system
+from palkit import backup, bundle, captures, checks, profiles, recorder, report, session, stats, system, ui
 
 PRESENTMON_NOW = ("Application,ProcessID,SwapChainAddress,PresentRuntime,SyncInterval,PresentFlags,AllowsTearing,"
                   "PresentMode,TimeInSeconds,MsBetweenSimulationStart,MsBetweenPresents,MsBetweenDisplayChange,"
@@ -94,6 +95,12 @@ class StatsTest(unittest.TestCase):
         # Consistent, but too small to matter.
         self.assertEqual(stats.judge("avg_fps", [100.0, 100.1, 100.2, 100.3], [101.0, 101.1, 101.2, 101.3])["verdict"],
                          "no clear difference")
+
+    def test_change_and_test_use_the_same_runs(self):
+        # The first ten runs say better; six bad ones at the end must not turn that into "worse".
+        base, other = [50.0 + i / 10 for i in range(10)], [53.0 + i / 10 for i in range(10)]
+        result = stats.judge("avg_fps", base + [50.0] * 6, other + [10.0] * 6)
+        self.assertEqual((result["verdict"], result["change"] > 0), ("better", True))
 
     def test_zero_baseline(self):
         result = stats.judge("hitches_per_min", [0, 0, 0, 0], [5, 6, 7, 8])
@@ -347,6 +354,19 @@ class ReportTest(Temp):
             self.change_meta("vanilla", i, launch=f"{i // 2:03d}-1")
         self.assertEqual(report.compare(self.dir / "route")["arms"]["vanilla"]["runs"], 4)
 
+    def test_changes_in_a_later_lap_are_reported(self):
+        for i in range(8):
+            self.run_files("vanilla", i, 30)
+            self.run_files("low-end", i, 30, sha="low")
+            for arm in ("vanilla", "low-end"):
+                self.change_meta(arm, i, launch=f"{i // 2:03d}-1")
+        self.assertEqual(report.compare(self.dir / "route")["warnings"], [])
+        self.change_meta("low-end", 7, system={"on_battery": True, "background": [["OneDrive", 22.0]], "game_build_id": "2",
+                                               "game_settings": {"sg.ShadowQuality": "3"}, "engine_ini_sha": "other"})
+        warnings = " ".join(report.compare(self.dir / "route")["warnings"])
+        for expected in ("ran on battery", "OneDrive 22%", "Game build differs", "graphics settings differs", "Engine.ini changed"):
+            self.assertIn(expected, warnings)
+
     def test_discarded_laps_are_left_out(self):
         for i in range(3):
             self.run_files("vanilla", i, 30)
@@ -465,6 +485,18 @@ class ExactRestoreTest(Temp):
         profiles.remove(ini)
         self.assertEqual(ini.read_text(), "[New]\ny=1\n[ConsoleVariables]\nr.One=7\nr.One = 8\nkeep=1\n")
 
+    def test_cut_off_while_undoing_one_setting(self):
+        raw = "[ConsoleVariables]\nr.One=5\n; mine\nr.One=6\n"
+        for writes in range(1, 4):
+            ini = self.write(f"{writes}/Engine.ini", raw)
+            profiles.apply(ini, [ProfileTest.ONE, ProfileTest.TWO])
+            fate = itertools.chain([mock.DEFAULT] * (writes - 1), [KeyboardInterrupt], itertools.repeat(mock.DEFAULT))
+            with mock.patch.object(profiles, "_replace", wraps=profiles._replace, side_effect=fate), \
+                    self.assertRaises(KeyboardInterrupt):
+                profiles.remove(ini, ["r.One"])
+            profiles.remove(ini)
+            self.assertEqual(ini.read_text(), raw)
+
     def test_backup_goes_after_an_exact_undo_only(self):
         ini = self.write("Engine.ini", "[A]\nx=1\n")
         copy = self.dir / profiles.BACKUP_NAME
@@ -494,6 +526,43 @@ class ExactRestoreTest(Temp):
                                                                 "pal.Two": {"value": "0.5", "previous": None}}}))
         self.assertEqual(profiles.remove(ini), [])
         self.assertEqual(ini.read_text(), "[ConsoleVariables]\nr.One=7\n")
+
+    def test_an_older_copy_is_never_overwritten(self):
+        ini = self.write("Engine.ini", "[ConsoleVariables]\nr.One=7\n")
+        profiles.apply(ini, [ProfileTest.ONE])
+        (self.dir / profiles.STATE_NAME).unlink()  # The record is lost, and another profile is applied next.
+        profiles.apply(ini, [ProfileTest.TWO])
+        self.assertIn("r.One=7", (self.dir / f"{profiles.BACKUP_NAME}-1").read_text())
+        profiles.remove(ini)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            cli.say_leftovers(ini)
+        self.assertIn(f"{profiles.BACKUP_NAME}-1", output.getvalue())
+
+    def test_another_file_in_the_folder_is_refused(self):
+        ini, copy = self.write("Engine.ini", "[A]\nx=1\n"), self.write("Engine - copy.ini", "[A]\nx=1\n")
+        profiles.apply(ini, [ProfileTest.ONE])
+        for act in (lambda: profiles.remove(copy), lambda: profiles.apply(copy, [ProfileTest.ONE])):
+            with self.assertRaisesRegex(profiles.ProfileError, "are in Engine.ini"):
+                act()
+        self.assertEqual(profiles.remove(ini), [])
+        self.assertEqual(ini.read_text(), "[A]\nx=1\n")
+
+    @unittest.skipIf(os.name == "nt", "needs POSIX links and permissions")
+    def test_links_and_permissions_stay(self):
+        real, link = self.write("real/Engine.ini", "[A]\nx=1\n"), self.dir / "Engine.ini"
+        real.chmod(0o600)
+        link.symlink_to(real)
+        if os.geteuid() == 0:
+            os.chown(real, 12345, 12345)
+        before = real.stat()
+        profiles.apply(link, [ProfileTest.ONE])
+        self.assertIn("r.One", real.read_text())
+        for _ in range(2):
+            after = real.stat()
+            self.assertEqual((after.st_mode, after.st_uid, after.st_gid), (before.st_mode, before.st_uid, before.st_gid))
+            self.assertTrue(link.is_symlink())
+            profiles.remove(link)
+        self.assertEqual(real.read_text(), "[A]\nx=1\n")
 
     def test_file_held_for_a_moment(self):
         target = self.write("a.json", "old")
@@ -580,6 +649,72 @@ class SessionTest(Temp):
             self.assertEqual(applied > 0, arm == "low-end")
         self.assertEqual(pc.ini.read_text().strip(), "[A]\nx=1")
         self.assertEqual({a: e["runs"] for a, e in self.report()["arms"].items()}, {"vanilla": 2, "low-end": 2})
+
+    def test_linux_session_from_start_to_report(self):
+        """Only the game, Steam and MangoHud are pretend. Everything else is what runs on SteamOS."""
+        ini, numbers = self.write("Engine.ini", "[A]\nx=1\n"), itertools.count(1)
+        pc = FakePC(ini)
+
+        def finished_log(_since):
+            generator = random.Random(next(numbers))
+            rows = [f"50,{generator.gauss(20, 1):.3f},1" for _ in range(210)]
+            log = self.write("log.csv", "os,cpu\nx,y\nfps,frametime,elapsed\n" + "\n".join(rows) + "\n")
+            os.utime(log, (time.time() - 10,) * 2)
+            return log
+        with contextlib.ExitStack() as patches:
+            for target, name, value in (
+                    (system, "IS_WINDOWS", False), (system, "game_running", pc.running), (system, "launch_game", pc.launch),
+                    (system, "describe", lambda: {"engine_ini_sha": system.ini_fingerprint(ini)}),
+                    (session, "wait_for_game", pc.wait_for_game), (recorder, "finished_mangohud_log", finished_log),
+                    (recorder, "RESULTS", self.dir / "results"), (recorder, "MANGOHUD_LOGS", self.dir / "logs"),
+                    (recorder, "MANGOHUD_CONF", self.dir / "mangohud.conf"), (ui, "StartKey", mock.MagicMock()),
+                    (ui, "beep", lambda count=1: None)):
+                patches.enter_context(mock.patch.object(target, name, value))
+            output = patches.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            code = cli.main(["session", "route", "--arms", "vanilla,low-end", "--runs", "2", "--seconds", "4", "--ini", str(ini),
+                             "--no-backup", "--no-check"])
+        self.assertEqual((code, pc.launches, next(numbers)), (0, 5, 10), output.getvalue())
+        self.assertIn("log_duration=4\n", (self.dir / "mangohud.conf").read_text())
+        self.assertEqual({a: e["runs"] for a, e in self.report()["arms"].items()}, {"vanilla": 2, "low-end": 2})
+        self.assertNotIn("not applied", " ".join(self.report()["warnings"]))
+        self.assertEqual(ini.read_text(), "[A]\nx=1\n")
+
+    @unittest.skipIf(os.name == "nt", "needs POSIX signals")
+    def test_closing_the_terminal_removes_the_settings(self):
+        ini = self.write("Engine.ini", "[A]\nx=1\n")
+        child = f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, {str(ROOT)!r})
+from palkit import recorder, session, system, ui
+here = Path({str(self.dir)!r})
+recorder.RESULTS, recorder.MANGOHUD_LOGS, recorder.MANGOHUD_CONF = here / sys.argv[1], here / "logs", here / "m.conf"
+system.game_running = lambda: False
+ui.stop_like_ctrl_c()
+test = session.Session.create("route", ["vanilla", "low-end"], 1, 5, 1, 1, here / "Engine.ini")
+test.plan["done"] = [step["arm"] for step in test.plan["steps"]].index("low-end")
+session.run(test, launch_game=False, save_backup=False)
+"""
+        for name in ("SIGTERM", "SIGHUP"):
+            process = subprocess.Popen([sys.executable, "-B", "-c", child, name], stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, start_new_session=True)
+            self.addCleanup(process.kill)
+            deadline = time.monotonic() + 20
+            while "ConsoleVariables" not in ini.read_text() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertIn("ConsoleVariables", ini.read_text())
+            process.send_signal(getattr(signal, name))
+            process.wait(20)
+            self.assertEqual(ini.read_text(), "[A]\nx=1\n", name)
+
+    @unittest.skipIf(os.name == "nt", "needs POSIX signals")
+    def test_nohup_is_respected(self):
+        for number in (signal.SIGHUP, signal.SIGTERM):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        ui.stop_like_ctrl_c()
+        self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        self.assertTrue(callable(signal.getsignal(signal.SIGTERM)))
 
     def test_hand_switched_arms_say_what_to_set(self):
         with mock.patch("builtins.input", return_value="") as ask:
@@ -727,6 +862,24 @@ class BackupTest(Temp):
         folder.rename(folder.with_name("20000101-000000"))
         self.assertTrue(backup.backup(self.saves, self.dir / "copies")[1])
 
+    def test_cut_off_list_does_not_block_later_copies(self):
+        folder, _ = backup.backup(self.saves, self.dir / "copies")
+        listing = folder / backup.MANIFEST
+        listing.write_text(listing.read_text()[:40])
+        folder.rename(folder.with_name("20000101-000000"))
+        fresh, new = backup.backup(self.saves, self.dir / "copies")
+        self.assertTrue(new)
+        self.assertEqual(backup.verify(fresh), [])
+
+    @unittest.skipIf(os.name == "nt", "needs POSIX links")
+    def test_world_moved_to_another_drive_is_copied(self):
+        (self.saves / "1" / "W").rename(self.dir / "moved")
+        (self.saves / "1" / "W").symlink_to(self.dir / "moved")
+        folder, new = backup.backup(self.saves, self.dir / "copies")
+        self.assertTrue(new)
+        self.assertEqual((folder / "1" / "W" / "Level.sav").read_bytes(), b"level")
+        self.assertEqual(backup.verify(folder), [])
+
     def test_refusals(self):
         with self.assertRaisesRegex(backup.BackupError, "inside"):
             backup.backup(self.saves, self.saves / "copies")
@@ -783,6 +936,17 @@ class CheckTest(Temp):
         with mock.patch.object(system, "config_dir", return_value=config):
             self.assertEqual(system.crash_reports(), ["Bad (path) here"])
 
+    def test_paths_with_spaces_are_hidden(self):
+        for text, wanted in ((r"C:\Users\John Smith\App Data\x.cpp here", "(path) here"), (r"in C:\Users\John Smith", "in (path)"),
+                             (r"[File:D:\UE 5\a.cpp] [Line: 12]", "[File:(path)] [Line: 12]"),
+                             (r"C:\a.cpp failed at D:\b c\d.txt too", "(path) failed at (path) too")):
+            self.assertEqual(system.WINDOWS_PATH.sub("(path)", text), wanted)
+
+    def test_another_windows_account_stops_the_benchmark(self):
+        with mock.patch.object(system, "other_account", return_value=True), \
+                mock.patch.object(system, "find_library", return_value=None):
+            self.assertIn(("Account", checks.FAIL), [row[:2] for row in checks.run()])
+
 
 class BundleTest(Temp):
     def test_private_details_are_removed(self):
@@ -798,6 +962,27 @@ class BundleTest(Temp):
                              ("alice@example.com, 10.0.0.5.", "(mail), (address)."), ("C:\\Users\\Public\\x", "C:\\Users\\Public\\x"),
                              ("driver 32.0.101.7095, build 1.1.1.106792", "driver 32.0.101.7095, build 1.1.1.106792")):
             self.assertEqual(bundle.scrub(text), wanted)
+
+    def test_names_in_any_alphabet_are_removed(self):
+        results = self.dir / "results" / "r"
+        results.mkdir(parents=True)
+        for name in ("王小明", "王明", "Björn Andersson"):
+            (results / "session.json").write_text(json.dumps({"ini": f"C:\\Users\\{name}\\x", "note": f"PC of {name}"}))
+            (results / "notes.txt").write_text(f"{name}的电脑" if name.startswith("王") else f"by {name}.", encoding="utf-8")
+            (results / "cut.json").write_text(json.dumps({"who": name})[:-1])
+            with contextlib.ExitStack() as patches:
+                for target, attribute, value in (
+                        (recorder, "RESULTS", self.dir / "results"), (checks, "run", list), (checks, "to_text", str),
+                        (system, "describe", lambda name=name: {"odd": "\ud800", "who": name}),
+                        (bundle.getpass, "getuser", lambda name=name: name)):
+                    patches.enter_context(mock.patch.object(target, attribute, value))
+                target = bundle.create(self.dir / "b.zip")
+            with zipfile.ZipFile(target) as archive:
+                text = "\n".join(archive.read(entry).decode("utf-8") for entry in archive.namelist())
+            for part in name.split() + [json.dumps(name)[1:-1]]:
+                self.assertNotIn(part, text)
+            self.assertIn("(name)", text)
+            self.assertIn("was damaged", text)
 
     def test_bundle_never_holds_saves(self):
         results = self.dir / "results" / "r"
@@ -842,6 +1027,12 @@ class ServerTest(Temp):
         self.assertEqual((got["fps_mean"], got["bases_max"], got["actors_max"]), (50, 3, 2))
         self.assertNotIn("SECRET", out.read_text())
         self.assertNotIn("203.0.113", out.read_text())
+
+    def test_no_server_leaves_an_older_file_alone(self):
+        old = self.write("s.csv", "old results")
+        with self.assertRaisesRegex(recorder.RecordError, "no samples"):
+            recorder.sample_server("http://127.0.0.1:9", "pw", 0.2, old, interval=0.1)
+        self.assertEqual(old.read_text(), "old results")
 
     def test_wrong_password(self):
         with self.assertRaisesRegex(recorder.RecordError, "password"):
@@ -894,12 +1085,20 @@ class SystemTest(Temp):
 
     def test_windows_process_name_is_not_truncated(self):
         listing = '"Palworld-Win64-Shipping.exe","4321","Console","1","9,000,000 K"\n'
-        with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system, "_run", return_value=listing) as run:
+        with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system, "_try", return_value=listing) as run:
             self.assertTrue(system.game_running())
             self.assertIn("CSV", run.call_args[0][0])
         with mock.patch.object(system, "IS_WINDOWS", True), \
-                mock.patch.object(system, "_run", return_value="INFO: No tasks are running.\n"):
+                mock.patch.object(system, "_try", return_value="INFO: No tasks are running.\n"):
             self.assertIsNone(system.windows_game_pid())
+
+    def test_an_unknown_answer_is_not_taken_for_a_closed_game(self):
+        with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system.time, "sleep"), \
+                mock.patch.object(system, "_try", side_effect=[None, "INFO: No tasks are running.\n"]):
+            self.assertFalse(system.game_running())
+        with mock.patch.object(system, "IS_WINDOWS", True), mock.patch.object(system.time, "sleep"), \
+                mock.patch.object(system, "_try", return_value=None), self.assertRaisesRegex(RuntimeError, "could not say"):
+            system.game_running()
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "needs Linux")
     def test_linux_game_is_found_by_its_own_command(self):
