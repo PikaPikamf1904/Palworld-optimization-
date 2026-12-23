@@ -495,6 +495,18 @@ class ExactRestoreTest(Temp):
         self.assertEqual(profiles.remove(ini), [])
         self.assertEqual(ini.read_text(), "[ConsoleVariables]\nr.One=7\n")
 
+    def test_file_held_for_a_moment(self):
+        target = self.write("a.json", "old")
+        for held, wanted in ((3, "new"), (99, "old")):
+            target.write_text("old")
+            fate = itertools.chain([PermissionError("held")] * held, itertools.repeat(mock.DEFAULT))
+            with mock.patch.object(profiles.os, "replace", wraps=os.replace, side_effect=fate), \
+                    mock.patch.object(profiles.time, "sleep"), \
+                    contextlib.nullcontext() if held < 10 else self.assertRaises(PermissionError):
+                profiles._replace(target, b"new")
+            self.assertEqual(target.read_text(), wanted)
+            self.assertEqual([p.name for p in self.dir.iterdir()], ["a.json"])
+
     def test_two_palkits_at_once_are_refused(self):
         with system.only_one(), self.assertRaisesRegex(RuntimeError, "another window"), system.only_one():
             pass

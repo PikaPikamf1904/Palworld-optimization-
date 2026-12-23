@@ -12,6 +12,7 @@ import json
 import os
 import re
 import stat
+import time
 from pathlib import Path
 
 SECTION = "[ConsoleVariables]"
@@ -94,7 +95,14 @@ def _replace(path, data):
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp, path)
+        for attempt in range(10):
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError:  # On Windows, a virus scanner can hold a new file for a moment.
+                if attempt == 9:
+                    raise
+                time.sleep(0.1)
     except BaseException:
         temp.unlink(missing_ok=True)
         raise
