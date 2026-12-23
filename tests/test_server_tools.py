@@ -444,8 +444,7 @@ function StaticFindObject(path)
         return { IsValid = function() return true end,
                  IsDedicatedServer = function() return scenario ~= "client" end }
     end
-    return { IsValid = function() return true end, GetDisplayVersion = function()
-        return named(scenario == "new-version" and "v9.9.9.1" or "v1.1.1.106792") end }
+    return nil
 end
 function FindFirstOf() return world end
 function FindAllOf() scans = scans + 1; return all end
@@ -482,10 +481,13 @@ class FarSourcesMod(Temp):
     MOD = Path(__file__).resolve().parents[1] / "mod" / "PalkitFarSources" / "Scripts" / "main.lua"
 
     def play(self, scenario):
-        with tempfile.TemporaryDirectory() as folder:
-            scripts = Path(folder) / "Scripts"
-            scripts.mkdir()
+        with tempfile.TemporaryDirectory() as game:
+            folder = Path(game) / "Mods" / "PalkitFarSources"
+            scripts = folder / "scripts"  # UE4SS 3.0.1 reports it in lower case.
+            scripts.mkdir(parents=True)
             shutil.copy(self.MOD, scripts / "main.lua")
+            with open(Path(game) / "PalServer-Win64-Shipping-Cmd.exe", "wb") as server:
+                server.truncate(148882944 + 512 * (scenario == "new-version"))
             (Path(folder) / "harness.lua").write_text(FAKE_GAME, encoding="utf-8")
             done = subprocess.run([LUA, str(Path(folder) / "harness.lua"), str(scripts / "main.lua"), scenario,
                                    str(Path(folder) / "off.txt")], capture_output=True, text=True, timeout=30)

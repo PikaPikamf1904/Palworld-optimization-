@@ -6,13 +6,17 @@
 -- What a player sees near a base with this on has NOT been checked.
 
 local TAG = "[palkit-farsources] "
-local TESTED_VERSIONS = { ["v1.1.1.106792"] = true }
+-- v1.1.1.106792. The version text itself cannot be used: UE4SS 3.0.1 hands back garbage for it.
+local TESTED_FILES = {
+    ["PalServer-Win64-Shipping-Cmd.exe"] = 148882944,
+    ["PalServer-Win64-Shipping.exe"] = 148886016,
+}
 local CHECK_MS = 10000
 -- Finding the components walks every object in the game, which can itself cause a stutter. So it
 -- is done only a few times while the world loads (30 s, 1, 2 and 5 minutes), then not again.
 local SCAN_AT = { [3] = true, [6] = true, [12] = true, [30] = true }
 
-local folder = debug.getinfo(1, "S").source:match("^@(.*)[\\/]Scripts[\\/]") or "."
+local folder = debug.getinfo(1, "S").source:match("^@(.*)[\\/][Ss]cripts[\\/]") or "."
 local changed = {} -- components this mod switched off, and no others
 local state = "waiting" -- waiting, on, off, refused
 
@@ -24,15 +28,29 @@ local function wanted_off()
     return file ~= nil
 end
 
--- nil means "cannot tell yet"; anything that cannot be confirmed later is refused.
+-- True if every server program found has the size of the tested one. UE4SS keeps Mods next to it, or one folder deeper.
+local function tested_build()
+    local found = 0
+    for name, size in pairs(TESTED_FILES) do
+        for _, up in ipairs({ "/../../", "/../../../" }) do
+            local file = io.open(folder .. up .. name, "rb")
+            if file then
+                found = found + 1
+                local same = file:seek("end") == size
+                file:close()
+                if not same then return false end
+            end
+        end
+    end
+    return found > 0
+end
+
 local function compatible(world)
     local system = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
-    local pal = StaticFindObject("/Script/Pal.Default__PalUtility")
-    if not (system and system:IsValid() and pal and pal:IsValid()) then return false, "engine objects not found" end
+    if not (system and system:IsValid()) then return false, "engine objects not found" end
     if not system:IsDedicatedServer(world) then return false, "this is not a dedicated server" end
-    local version = pal:GetDisplayVersion(world):ToString()
-    if not TESTED_VERSIONS[version] then return false, "untested game version " .. version end
-    return true, version
+    if not tested_build() then return false, "untested game version" end
+    return true, "v1.1.1.106792"
 end
 
 local function far_source(component)

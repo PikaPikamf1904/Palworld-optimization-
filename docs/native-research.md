@@ -78,10 +78,13 @@ Main metric, chosen before the runs: CPU time per tick. **It showed no clear dif
 - 45 to 90 seconds is far too short to compare base production. Equal item totals mean only that
   nothing large went missing.
 
-**The mod itself has not run in a game.** It passes a fake-game test
-(`tests/test_server_tools.py`). An earlier draft loaded in UE4SS 3.0.1 on the Windows server under
-Wine, and the server then crashed at start (access violation). The cause was not found. The current
-version was **not run** there.
+**The mod itself runs, but its benefit is not measured** (**Runtime**, 2026-12-23). In the Windows
+v1.1.1 server under Wine, with UE4SS 3.0.1 and the synthetic world, it switched off 28 of 28
+sources, and `off.txt` switched all 28 back on while the server kept running. That run also showed
+two faults the fake-game test had missed: UE4SS 3.0.1 returned garbage for the version text, so the
+mod now compares the size of the server program, and it names the folder `scripts` in lower case.
+An earlier draft crashed the server at start (access violation). The cause was not found; the
+current version did not crash in 3 short runs.
 
 **Do not use it yet.** The effect on a client is unknown and nothing here shows an FPS gain. Nobody has looked at a base with a player while it is on. Distant-scenery
 cells hold hundreds of actors; which ones, and whether anything a player needs is among them, is

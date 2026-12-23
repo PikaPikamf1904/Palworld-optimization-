@@ -13,9 +13,11 @@ nothing.
 **What is not known.** What a player sees or misses near a base. No player was ever connected.
 Test results and limits: `docs/native-research.md`.
 
-**This script has never run successfully in a real server.** It passes a fake-game test only. An
-earlier draft loaded in UE4SS under Wine and the server crashed at start; the cause was not found.
-There is no on/off measurement of the script itself, only of the same change made in memory.
+**It works in a real server, but its benefit is not measured.** On 2026-12-23 it ran in the Windows
+v1.1.1 server under Wine with UE4SS 3.0.1 and a synthetic world: it switched off 28 of 28 sources,
+and `off.txt` switched all 28 back on. An earlier draft crashed the server at start; the cause was
+not found, and this version did not crash in 3 short runs. The only on/off measurement is of the
+same change made in memory on Linux, not of this script.
 
 | To | Do this |
 |---|---|
