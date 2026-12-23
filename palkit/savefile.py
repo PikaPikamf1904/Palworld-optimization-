@@ -254,7 +254,7 @@ def summarize(world, containers=None):
             continue
         record = by_id.get(slot["id"])
         if record and record["kind"] == "weapon":
-            weapons.append({"item": slot["item"], "place": place, "id": slot["id"].hex()[-8:],
+            weapons.append({"item": slot["item"], "place": place, "id": slot["id"].hex(),
                             "loaded": record["bullets"], "durability": round(record["durability"], 1)})
         elif is_ammo(slot["item"]):
             ammo[slot["item"]] = ammo.get(slot["item"], 0) + slot["count"]
