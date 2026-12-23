@@ -274,6 +274,15 @@ class FakeProcess:
 
 @unittest.skipUnless(LINUX, "the server harness is Linux only")
 class MemoryReading(unittest.TestCase):
+    def test_a_wild_pointer_is_an_ordinary_read_error(self):
+        process = mem.Process(os.getpid())
+        try:
+            for address in (-8, 1 << 64):
+                with self.assertRaises(OSError):
+                    process.read(address, 8)
+        finally:
+            process.close()
+
     def test_cvars_are_read_directly_or_through_a_pointer(self):
         process = FakeProcess(0x1000, {0x1000: struct.pack("<ifQ", 7, 0.5, 0x2000), 0x2000: struct.pack("<i", 3)})
         index = {"a": {"kind": "ref", "type": "i", "addr": 0x1000}, "b": {"kind": "ref", "type": "f", "addr": 0x1004},

@@ -18,6 +18,7 @@ import os
 import random
 import signal
 import statistics
+import struct
 import sys
 import time
 from pathlib import Path
@@ -242,8 +243,11 @@ def soak(plan, name, out, options):
                     row["minute"] = round((time.monotonic() - began) / 60, 2)
                     row["object_slots"] = objects.count()
                     if len(rows) % 5 == 0:
-                        count = mem.census(process)
-                        row.update(objects=count["objects"], pal_characters=count["pal_characters"])
+                        try:  # the server frees objects while they are being counted
+                            count = mem.census(process)
+                            row.update(objects=count["objects"], pal_characters=count["pal_characters"])
+                        except (OSError, struct.error, mem.MemoryError_) as error:
+                            record.setdefault("census_errors", []).append(f"{type(error).__name__}: {error}")
                     rows.append({k: round(row[k], 3) for k in SOAK_KEYS if k in row})
                     writer.writerow(rows[-1])
                     handle.flush()

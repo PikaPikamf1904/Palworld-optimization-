@@ -25,6 +25,9 @@ class Process:
         os.close(self.fd)
 
     def read(self, address, size):
+        # A pointer read from an object that was just freed can be any number at all.
+        if not 0 <= address < 1 << 63:
+            raise OSError(f"not a user address: {address:#x}")
         return os.pread(self.fd, size, address)
 
     def value(self, address, fmt):
