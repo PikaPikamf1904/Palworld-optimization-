@@ -26,7 +26,7 @@ Run it from the kit's folder with an installed Python 3. `pyooz` (GPLv3, not inc
 | NORMAL IN THE SAVE | Ammo was used. The screen shows the wrong number. | Check the chest count (step 2 below) |
 | BUG CONFIRMED IN THE SAVE | Ammo was really not used | See whether a damaged gun record is listed |
 | PARTLY WRONG | Only firing or only reloading fails | Note which, then step 3 |
-| UNCLEAR | Ammo was picked up or crafted during the test | Repeat it without doing so |
+| UNCLEAR | Ammo was picked up or crafted, or the shots never reached the save | Repeat it, and quit through the title screen |
 
 If the report lists a **damaged record** for the affected gun, craft a new gun of the same type and test again. If the new one works, that is the fix. Keep the old gun until then.
 

@@ -26,10 +26,10 @@ SHELL = shutil.which("powershell") or shutil.which("pwsh")
 GUN, SPARE, WEAPONS, BAG = 1, 2, 10, 11
 
 
-def world(loaded=30, carried=100, gun_record=True, spare=7):
+def world(loaded=30, carried=100, gun_record=True, spare=7, wear=0):
     records = [saves.weapon(SPARE, "Handgun", spare), saves.armor(3, "ClothArmor")]
     if gun_record:
-        records.append(saves.weapon(GUN, "AssaultRifle", loaded, ["Skill_A"]))
+        records.append(saves.weapon(GUN, "AssaultRifle", loaded, ["Skill_A"], 500.0 - wear))
     return saves.level(records, {
         WEAPONS: [saves.slot(0, 1, "AssaultRifle", GUN), saves.slot(1, 1, "Handgun", SPARE)],
         BAG: [saves.slot(0, carried, "AssaultRifleBullet"), saves.slot(1, 5, "Wood"), saves.slot(2, 1, "ClothArmor", 3)],
@@ -56,7 +56,8 @@ class SaveTest(unittest.TestCase):
     def test_verdicts(self):
         self.assertEqual(self.verdict(20, 100)[0], "NORMAL IN THE SAVE")
         self.assertEqual(self.verdict(30, 90)[0], "NORMAL IN THE SAVE")
-        self.assertEqual(self.verdict(30, 100)[0], "BUG CONFIRMED IN THE SAVE")
+        self.assertEqual(self.verdict(30, 100, wear=5)[0], "BUG CONFIRMED IN THE SAVE")
+        self.assertEqual(self.verdict(30, 100)[0], "UNCLEAR")
         self.assertEqual(self.verdict(26, 100)[0], "PARTLY WRONG")
         self.assertEqual(self.verdict(30, 160)[0], "UNCLEAR")
 
@@ -112,7 +113,7 @@ class SaveTest(unittest.TestCase):
             savefile.decompress(blob)
 
     def test_command_reads_a_zip_with_windows_separators(self):
-        self.pair(world(), world(30, 100))
+        self.pair(world(), world(30, 100, wear=5))
         target = self.dir / "t.zip"
         with zipfile.ZipFile(target, "w") as archive:
             for file in [p for p in self.dir.rglob("*") if p.is_file() and p != target]:
