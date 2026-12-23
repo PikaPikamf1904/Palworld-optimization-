@@ -122,6 +122,7 @@ class SaveTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["ammo-check", str(target)]), 0)
         self.assertIn("BUG CONFIRMED", out.getvalue())
+        self.assertIn("show wear: AssaultRifle", out.getvalue())
 
     @unittest.skipUnless(SHELL, "PowerShell is not installed")
     def test_guided_tool_end_to_end(self):

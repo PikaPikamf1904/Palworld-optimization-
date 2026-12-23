@@ -66,7 +66,8 @@ def judge(path, shots):
     earlier = {w["id"]: w for w in before["weapons"]}
     changes = [(w["item"], earlier[w["id"]]["loaded"], w["loaded"]) for w in after["weapons"] if w["id"] in earlier]
     # Firing wears a weapon down, which shows that the shots reached the save.
-    worn = any(w["durability"] < earlier[w["id"]]["durability"] for w in after["weapons"] if w["id"] in earlier)
+    worn = sorted({w["item"] for w in after["weapons"]
+                   if w["id"] in earlier and w["durability"] < earlier[w["id"]]["durability"]})
     if used == shots:
         verdict = (f"NORMAL IN THE SAVE: {shots} rounds were used, as expected. If the number on screen did not move, "
                    "it is only a display problem.")
@@ -82,7 +83,7 @@ def judge(path, shots):
     else:
         verdict = (f"UNCLEAR: the total changed by {-used:+d}, not -{shots}. Ammo was probably picked up, crafted, "
                    "stored or dropped, or another number of shots was fired. Repeat the test.")
-    return {"verdict": verdict, "loaded": loaded, "carried": carried, "weapons": changes, "broken": states["after"]["his"],
+    return {"verdict": verdict, "loaded": loaded, "carried": carried, "weapons": changes, "worn": worn, "broken": states["after"]["his"],
             "ammo": {k: (before["ammo"].get(k, 0), after["ammo"].get(k, 0))
                      for k in sorted(set(before["ammo"]) | set(after["ammo"]))},
             "problems": states["after"]["problems"],
@@ -99,6 +100,7 @@ def to_text(result):
         print(f"  {item}: {first} -> {last}", file=out)
     for item, first, last in result["weapons"]:
         print(f"  {item}: loaded {first} -> {last}", file=out)
+    print(f"Weapons that show wear: {', '.join(result['worn']) or 'none'} (the gun he fired should be here)", file=out)
     if result["broken"]:
         print("\nDAMAGED RECORDS on items he carries (a likely cause if one is the gun with the bug):", file=out)
         for problem in result["broken"]:

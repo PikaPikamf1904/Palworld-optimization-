@@ -79,7 +79,7 @@ def manifest(system, commit):
     return {
         "name": "palkit", "version": palkit.__version__, "package": system, "commit": commit,
         "game": {"version": palkit.TESTED_GAME_VERSION, "steam_client_builds": list(palkit.TESTED_BUILD_IDS),
-                 "checked": "settings read back on the Linux dedicated server; no client was tested"},
+                 "checked": "settings read back on the Linux and Windows dedicated servers; no client was tested"},
         "profiles": {name: len(profile["settings"]) for name, profile in settings["profiles"].items()},
         "requires": {"windows": "Windows 10 or 11, 64-bit", "linux": "Python 3.9 or newer and MangoHud"}[system],
         "bundled": bundled, "status": "test package, not released",
