@@ -70,6 +70,17 @@ def cmd_status(args):
         print("No palkit settings are applied.")
 
 
+def cmd_verify(args):
+    text = system.decode_ini(Path(args.log).read_bytes())
+    results = profiles.verify(ini_path(args), text)
+    for cvar, (wanted, live, matches) in results.items():
+        print(f"{'ok     ' if matches else 'IGNORED'} {cvar}: wanted {wanted}, live {live}")
+    if not results:
+        raise profiles.ProfileError("no palkit settings are applied, so there is nothing to verify")
+    if not all(matches for _, _, matches in results.values()):
+        raise profiles.ProfileError("some settings did not take effect; do not benchmark them")
+
+
 def cmd_record(args):
     if system.IS_WINDOWS:
         folder = recorder.record_windows(args.scenario, args.arm, args.seconds, args.delay, args.warmup)
@@ -192,12 +203,15 @@ def build_parser():
     add("list", cmd_list, "list profiles, settings and their visual cost")
     for name, function, text in (("apply", cmd_apply, "apply a profile or one setting"),
                                  ("remove", cmd_remove, "undo everything, or one profile or setting"),
-                                 ("status", cmd_status, "show applied settings")):
+                                 ("status", cmd_status, "show applied settings"),
+                                 ("verify", cmd_verify, "check live values in a UE4SS.log written by PalkitProbe")):
         command = add(name, function, text)
         command.add_argument("--ini", help="path to Engine.ini, if it is not found automatically")
         if name == "apply":
             command.add_argument("name")
             command.add_argument("--skip", nargs="*", default=[], metavar="SETTING")
+        if name == "verify":
+            command.add_argument("log")
         if name == "remove":
             command.add_argument("name", nargs="?")
     session = add("session", cmd_session, "guided benchmark of several arms")

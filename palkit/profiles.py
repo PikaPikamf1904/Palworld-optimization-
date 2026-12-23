@@ -9,6 +9,7 @@ in a small state file beside it rather than with marker comments.
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -171,3 +172,24 @@ def status(ini):
                for i in _section_lines(lines) if _key(lines[i])}
     return {cvar: (entry["value"], current.get(cvar.lower()))
             for cvar, entry in _load_state(ini)["applied"].items()}
+
+
+def verify(ini, log_text):
+    """Check applied settings against the last PalkitProbe report in a UE4SS log.
+
+    Returns {cvar: (wanted, live value or None, matches)}.
+    """
+    reports = log_text.split("[palkit] done")
+    if len(reports) < 2:
+        raise ProfileError("no finished PalkitProbe report in this log")
+    live = {name.lower(): value for name, value in re.findall(r"\[palkit\] ([\w.]+)=([-\w.]+)", reports[-2])}
+    result = {}
+    for cvar, entry in _load_state(Path(ini))["applied"].items():
+        value = live.get(cvar.lower())
+        # The probe prints four decimals.
+        try:
+            matches = value is not None and abs(float(value) - float(entry["value"])) < 1e-3
+        except ValueError:
+            matches = False
+        result[cvar] = (entry["value"], value, matches)
+    return result

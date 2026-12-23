@@ -4,6 +4,8 @@ import contextlib
 import io
 import json
 import random
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -224,6 +226,44 @@ class ProfileTest(Temp):
         with mock.patch.object(system, "game_running", return_value=True), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(["apply", "low-end", "--ini", str(ini)]), 1)
         self.assertEqual(ini.read_text(), "[A]\n")
+
+
+LUA = shutil.which("lua5.4") or shutil.which("lua")
+PROBE = Path(__file__).resolve().parent.parent / "mod" / "PalkitProbe" / "Scripts" / "main.lua"
+
+
+class VerifyTest(Temp):
+    def test_last_report_wins(self):
+        ini = self.write("Engine.ini", "")
+        profiles.apply(ini, [{"cvar": "pal.Two", "value": 0.5}, {"cvar": "r.One", "value": 1}])
+        log = ("x [palkit] pal.Two=9.0000\n[palkit] r.One=1.0000\n[palkit] done\n"
+               "[palkit] Pal.Two=0.5000\n[palkit] r.One=unreadable\n[palkit] done\n[palkit] pal.Two=7.0000\n")
+        got = profiles.verify(ini, log)
+        self.assertEqual({k: v[2] for k, v in got.items()}, {"pal.Two": True, "r.One": False})
+        with self.assertRaises(profiles.ProfileError):
+            profiles.verify(ini, "nothing here")
+
+    @unittest.skipUnless(LUA, "Lua is not installed")
+    def test_probe_against_a_fake_game(self):
+        """Mocked UE4SS API: checks the script's logic, not that it works in the game."""
+        config = profiles.load_config()
+        ini = self.write("Engine.ini", "")
+        profiles.apply(ini, config["settings"])
+        values = ",".join(f'["{s["cvar"]}"]={s["value"]}' for s in config["settings"])
+        harness = self.write("harness.lua", "local V={" + values + "}\n" + """
+            print = io.write
+            Key = {F10 = 1}
+            StaticFindObject = function() return {IsValid = function() return true end,
+                GetConsoleVariableFloatValue = function(_, n) return V[n] + 0.0 end} end
+            ExecuteInGameThread = function(f) f() end
+            ExecuteWithDelay = function(_, f) f() end
+            RegisterKeyBind = function(_, f) assert(type(f) == "function") end
+            dofile(arg[1])""")
+        done = subprocess.run([LUA, str(harness), str(PROBE)], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = profiles.verify(ini, done.stdout)
+        self.assertEqual(len(got), len(config["settings"]))
+        self.assertTrue(all(matches for _, _, matches in got.values()), got)
 
 
 class ReportTest(Temp):
