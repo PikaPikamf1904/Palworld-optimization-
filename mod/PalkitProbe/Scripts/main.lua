@@ -26,6 +26,9 @@ local NAMES = {
     "r.MaxAnisotropy",
     "foliage.DensityScale",
     "r.Streaming.PoolSize",
+    "r.TSR.History.UpdateQuality",
+    "grass.CullDistanceScale",
+    "r.VolumetricCloud.ViewRaySampleMaxCount",
 }
 
 local function report()

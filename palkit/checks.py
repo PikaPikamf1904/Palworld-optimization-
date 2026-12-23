@@ -52,6 +52,15 @@ def _settings_file(folder):
     return (WARN, f"{len(applied)} palkit setting(s) are applied; 'remove' undoes them") if applied else (OK, "clean")
 
 
+def frame_generation(settings, hardware):
+    """Name of the frame generation in use, or None. The keys are Palworld's own (v1.1.1)."""
+    if settings.get("FSRFrameGenerationMode", "Off").lower() not in ("off", "none"):
+        return "FSR frame generation"
+    if "nvidia" in hardware.lower() and settings.get("DLSSFrameGenerationMode", "Off").lower() not in ("off", "none"):
+        return "DLSS frame generation"
+    return None
+
+
 def loader_files(steamapps):
     folder = steamapps / "common" / "Palworld" / "Pal" / "Binaries" if steamapps else None
     if folder is None or not folder.is_dir():
@@ -87,7 +96,11 @@ def run():
     vsync = [k for k, v in settings.items() if "vsync" in k.lower() and v.lower() == "true"]
     if capped or vsync:
         results.append(("FPS limit", WARN, "V-Sync is on" if vsync else f"the game is limited to {float(capped[0]):.0f} FPS"))
-    busy = [f"{name} {percent:.0f}%" for name, percent in system.background_load() if percent >= 5]
+    info = system.describe()
+    made_up = frame_generation(settings, str(info["hardware"]))
+    if made_up:
+        results.append(("Generated frames", WARN, f"{made_up} is on. Turn it off to measure real frames"))
+    busy = [f"{name} {percent:.0f}%" for name, percent in info["background"] if percent >= 5]
     results.append(("Other programs", WARN if busy else OK, ", ".join(busy) if busy else "quiet"))
     free = shutil.disk_usage(recorder.ROOT).free / 1024 ** 3
     results.append(("Disk space", OK if free > 5 else WARN, f"{free:.0f} GB free here"))

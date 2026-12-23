@@ -34,8 +34,8 @@ def key(number):
     return bytes(16) + struct.pack("<QQ", 0, number) if number else bytes(32)
 
 
-def weapon(number, item, bullets, skills=()):
-    return raw_data(key(number) + text(item) + bytes(4) + struct.pack("<fiI", 100.0, bullets, len(skills))
+def weapon(number, item, bullets, skills=(), durability=100.0):
+    return raw_data(key(number) + text(item) + bytes(4) + struct.pack("<fiI", durability, bullets, len(skills))
                     + b"".join(text(s) for s in skills) + text("None") + bytes(4))
 
 

@@ -65,9 +65,14 @@ def judge(path, shots):
     used = sum((loaded[0], carried[0])) - sum((loaded[1], carried[1]))
     earlier = {w["id"]: w for w in before["weapons"]}
     changes = [(w["item"], earlier[w["id"]]["loaded"], w["loaded"]) for w in after["weapons"] if w["id"] in earlier]
+    # Firing wears a weapon down, which shows that the shots reached the save.
+    worn = any(w["durability"] < earlier[w["id"]]["durability"] for w in after["weapons"] if w["id"] in earlier)
     if used == shots:
         verdict = (f"NORMAL IN THE SAVE: {shots} rounds were used, as expected. If the number on screen did not move, "
                    "it is only a display problem.")
+    elif used == 0 and not worn:
+        verdict = ("UNCLEAR: no ammo was used, but no weapon shows wear either. The shots were not saved, or this gun's "
+                   "record is never updated. Repeat the test and return to the title screen before quitting.")
     elif used == 0:
         verdict = (f"BUG CONFIRMED IN THE SAVE: {shots} shots used no ammo at all. This is not a display problem.")
     elif 0 < used < shots:

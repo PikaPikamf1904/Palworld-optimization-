@@ -11,7 +11,6 @@ from pathlib import Path
 from . import backup, captures, profiles, recorder, system, ui
 
 STATE = "session.json"
-PLAIN = ("vanilla", "framework")
 LAUNCH_WAIT = 300
 MAX_FAILURES = 3
 
@@ -55,7 +54,7 @@ class Session:
         if "vanilla" not in arms or len(set(arms)) != len(arms):
             raise SessionError("--arms must include vanilla and have no repeats")
         for arm in arms:
-            if arm not in PLAIN:
+            if not profiles.by_hand(arm):
                 profiles.resolve(config, arm)
         folder = recorder.RESULTS / scenario
         recorder.check_names(scenario, *arms)
@@ -75,6 +74,7 @@ class Session:
 
     @classmethod
     def load(cls, scenario):
+        recorder.check_names(scenario)
         folder = recorder.RESULTS / scenario
         try:
             plan = json.loads((folder / STATE).read_text(encoding="utf-8"))
@@ -86,6 +86,7 @@ class Session:
     @staticmethod
     def set_aside(scenario):
         """Keep old results under another name instead of deleting them."""
+        recorder.check_names(scenario)
         folder = recorder.RESULTS / scenario
         if folder.is_dir():
             stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -146,11 +147,15 @@ def _run_step(session, step, number, launch_game, key):
         ui.say("Quit Palworld now (title screen, then exit). This continues by itself.")
         wait_for_game(False)
     profiles.remove(ini)
-    if arm not in PLAIN:
+    if not profiles.by_hand(arm):
         profiles.apply(ini, profiles.resolve(profiles.load_config(), arm))
     ui.say(f"\n[{number}/{len(plan['steps'])}] {arm}{' (warm-up, not counted)' if step['warmup'] else ''}")
     if "framework" in plan["arms"]:
         input("Mod framework must be " + ("INSTALLED" if arm == "framework" else "REMOVED") + ". Then press Enter.")
+    switched = [name[7:] for name in plan["arms"] if name.startswith("manual-")]
+    if switched:
+        wanted = f"WITH '{arm[7:]}'" if arm.startswith("manual-") else "as you normally play, WITHOUT " + ", ".join(switched)
+        input(f"This launch must run {wanted}. Set it now, or in the game's menu. Then press Enter.")
     started = time.time()
     if not (launch_game and system.launch_game()):
         ui.say("Start Palworld now.")
@@ -209,15 +214,16 @@ def run(session, launch_game=True, key_name="F9", save_backup=True):
                 number = plan["done"] + 1
                 step = plan["steps"][plan["done"]]
                 since = time.time()
+                # Laps of this launch from a crash or an interrupted session must not count.
+                _drop_launch(session, number)
                 try:
                     _run_step(session, step, number, launch_game, key)
                 except GameClosed as error:
                     reports = system.crash_reports(since)
                     crashes += 1
                     session.incident(step["arm"], f"the game closed early. {error} {' | '.join(reports)}".strip())
-                    _drop_launch(session, number)
                     ui.beep(3)
-                    ui.say("The game closed before this launch was finished. It will be repeated.")
+                    ui.say(str(error) or "The game closed before this launch was finished. It will be repeated.")
                     if crashes >= MAX_FAILURES:
                         raise SessionError(f"the game closed early {crashes} times in a row with '{step['arm']}'. "
                                            "Stopped; the report lists each case") from error
