@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from palkit import diagnose, history, menu, profiles, recorder, system, webui
+from palkit import diagnose, history, menu, profiles, recorder, system, ui, webui
 
 PAGE = '<!doctype html><meta name="token" content="{{token}}">'
 
@@ -267,12 +267,18 @@ class Recording(Served):
 
     @unittest.skipUnless(os.name == "nt", "starts a console window of Windows")
     def test_windows_starts_it_through_the_file_that_stays_open(self):
-        root = self.dir / "a kit & more"
-        root.mkdir()
-        (root / "Start-Here.cmd").write_text('@echo off\r\n>"%~dp0got.txt" echo %*\r\n', newline="")
-        with mock.patch.object(webui.recorder, "ROOT", root):
-            self.assertEqual(webui._spawn(["diagnose", "--mode", "quick"], None).wait(30), 0)
-        self.assertEqual((root / "got.txt").read_text().split(), ["diagnose", "--mode", "quick"])
+        for name in ("a kit & more", "palkit (1)"):
+            root = self.dir / name
+            root.mkdir()
+            (root / "Start-Here.cmd").write_text('@echo off\r\n>"%~dp0got.txt" echo %*\r\n', newline="")
+            with self.subTest(name), mock.patch.object(webui.recorder, "ROOT", root):
+                self.assertEqual(webui._spawn(["diagnose", "--mode", "quick"], None).wait(30), 0)
+                self.assertEqual((root / "got.txt").read_text().split(), ["diagnose", "--mode", "quick"])
+
+    def test_the_command_for_a_batch_file_keeps_its_quotes(self):
+        self.assertEqual(ui.batch_arguments(r"C:\a & b\Start-Here.cmd", "diagnose --fps 60"),
+                         r'/d /s /c ""C:\a & b\Start-Here.cmd" diagnose --fps 60"')
+        self.assertTrue(ui.command_shell())
 
     def test_options_reach_the_command(self):
         self.api.parts["live"] = mock.Mock(MODES={"observe": "watch"})
