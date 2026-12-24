@@ -180,6 +180,7 @@ module stops and everything it changed goes back.
 palkit sends the time with its values (`set-at`) and repeats it every 45 seconds. The module gives back values
 that it has not heard about for **two minutes**, so nothing stays when palkit is closed by force. Values you
 write by hand have no `set-at` line and stay until you take them away.
+The two are never mixed: while values written by hand are there, palkit does not change settings during play.
 
 ## Console variables: who set a value matters
 

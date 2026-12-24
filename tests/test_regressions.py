@@ -50,6 +50,16 @@ class HandEditsTest(unittest.TestCase):
         profiles.remove(self.ini)
         self.assertNotIn("r.Own", self.ini.read_text())
 
+    def test_a_line_the_user_moved_to_another_section_stays_there(self):
+        profiles.remove(self.ini)
+        self.ini.write_text("[SystemSettings]\nr.Mine=1\n[Core.System]\nPaths=a\n")
+        profiles.apply(self.ini, [A])
+        text = self.ini.read_text()
+        self.ini.write_text(text.replace("r.Mine=1\n", "").replace("Paths=a\n", "Paths=a\nr.Mine=1\n"))
+        profiles.apply(self.ini, [B])
+        profiles.remove(self.ini)
+        self.assertEqual(self.ini.read_text(), "[SystemSettings]\n[Core.System]\nPaths=a\nr.Mine=1\n")
+
     def test_without_an_edit_the_bytes_come_back(self):
         profiles.apply(self.ini, [B])
         profiles.remove(self.ini, [A["cvar"]])
@@ -102,6 +112,16 @@ class TuningTest(Kit):
         self.record(26)
         self.assertEqual(autotune.evaluate()["runs"], [1, 1])
 
+    def test_a_recording_that_was_left_out_is_not_called_missing(self):
+        self.record(25)
+        autotune.apply_plan(autotune.propose(30)["id"])
+        self.assertIn("no recording yet", " ".join(autotune.evaluate()["doubts"]))
+        self.record(28)
+        folder = max((self.dir / "results").iterdir())
+        text = (folder / "report.json").read_text()
+        (folder / "report.json").write_text(text.replace('"live_changes": false', '"live_changes": true'))
+        self.assertIn("without 'Change settings while playing'", " ".join(autotune.evaluate()["doubts"]))
+
     def test_own_profiles_never_replace_each_other(self):
         config = profiles.load_config(custom=False)
         names = [profiles.save_custom(title, {"bloom": value}) for title, value in
@@ -133,6 +153,13 @@ class VerdictTest(unittest.TestCase):
         crash = {**made(30, scenario="field"), "ended": "crash"}
         self.assertEqual(regress.compare([made(30)], [crash])["advice"], "repeat")
         self.assertEqual(regress.compare([made(30)], [{**crash, "scenario": ""}])["advice"], "undo")
+
+    def test_battery_against_mains_gives_no_verdict(self):
+        def on(fps, battery):
+            return {**made(fps), "context": {"on_battery": battery}}
+        found = regress.compare([on(45, False)] * 4, [on(30, True)] * 4, ["bloom"])
+        self.assertEqual((found["verdict"], found["advice"]), ("cannot-tell", "repeat"))
+        self.assertEqual(regress.compare([on(45, False)] * 4, [on(30, None)] * 4, ["bloom"])["verdict"], "worse")
 
     def test_the_answer_is_only_as_sure_as_its_numbers(self):
         before = [made(30, low_1pct_fps=None) for _ in range(4)] + [made(30) for _ in range(2)]
@@ -208,15 +235,31 @@ class KilledTest(unittest.TestCase):
         self.assertEqual(self.lines(), {"live-settings.bloom": "2"})
 
     def test_the_time_is_repeated_and_all_goes_at_the_end(self):
-        applier, clock = live.ModApplier(self.where), [1000.0]
+        applier, clock = live.ModApplier(self.where), [100_000.0]
         with mock.patch.object(live.time, "time", lambda: clock[0]):
             applier.refresh()
             self.assertEqual(self.lines(), {})  # Nothing was sent, so there is nothing to keep fresh.
             applier.set({"shadow-distance": 0.6})
-            for clock[0], wanted in ((1030.0, "1000"), (1046.0, "1046")):
+            for clock[0], wanted in ((100_030.0, "100000"), (100_046.0, "100046")):
                 applier.refresh()
                 self.assertEqual(self.lines()["live-settings.set-at"], wanted)
+            clock[0] -= 3600  # The PC's clock is set back while playing.
+            applier.refresh()
+            self.assertEqual(int(self.lines()["live-settings.set-at"]), round(clock[0]))
         applier.close()
+        self.assertEqual(self.lines(), {})
+
+    def test_values_by_hand_and_from_palkit_are_never_mixed(self):
+        modules.turn_on(self.where, "live-settings", {"bloom": 2}, accept_experimental=True)
+        self.assertIn("written by hand", live.ModApplier(self.where).why_not)
+
+    def test_the_next_session_does_not_wake_what_a_killed_one_left(self):
+        live.ModApplier(self.where).set({"shadow-distance": 0.6})  # Killed: close() never runs.
+        applier = live.ModApplier(self.where)
+        self.assertEqual(applier.why_not, "")
+        applier.set({"bloom": 0})
+        self.assertEqual(set(self.lines()), {"live-settings.bloom", "live-settings.set-at"})
+        live.ModApplier(self.where).close()  # A session that changed nothing tidies up as well.
         self.assertEqual(self.lines(), {})
 
     @unittest.skipIf(os.name == "nt", "a Linux way of giving a program another name")

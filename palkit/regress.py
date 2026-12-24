@@ -58,11 +58,14 @@ def _row(metric, before, after):
 def unlike(before, after):
     """Why no comparison of these two groups can say anything about a change, as sentences. Empty if nothing does."""
     found = []
-    for key, text in (("scenario", "They show different situations"), ("game_build", "The game was updated in between"),
-                      ("hardware", "The hardware or graphics driver is not the same")):
-        seen = {str(value) for r in before + after
-                if (value := r.get(key) if key == "scenario" else (r.get("context") or {}).get(key)) or key == "scenario"}
-        if len(seen) > 1:
+    records = before + after
+    if len({str(r.get("scenario") or "") for r in records}) > 1:
+        found.append("They show different situations, so palkit gives no verdict.")
+    for key, text in (("game_build", "The game was updated in between"),
+                      ("hardware", "The hardware or graphics driver is not the same"),
+                      ("on_battery", "Some were on battery and others plugged in")):
+        known = {value for r in records if (value := (r.get("context") or {}).get(key)) not in (None, "")}
+        if len(known) > 1:
             found.append(text + ", so palkit gives no verdict.")
     return found
 

@@ -167,7 +167,14 @@ class ModApplier:
 
     def __init__(self, where):
         self.where, self.used, self.sent = where, set(), 0.0
+        self.stale = set()  # Options that a palkit which was closed by force left behind.
         self.why_not = self._blocked(where)
+        if not self.why_not:
+            there = modules.options_of(modules.read_settings(where["folder"]), MODULE)
+            if "set-at" in there:
+                self.stale = set(there)
+            elif there:
+                self.why_not = "settings.txt holds values for it that were written by hand, and palkit leaves those alone."
 
     @staticmethod
     def _blocked(where, name=MODULE):
@@ -187,18 +194,19 @@ class ModApplier:
     def set(self, values):
         self.used |= set(values)
         self.sent = time.time()
-        modules.set_options(self.where, MODULE, {**values, "set-at": round(self.sent)})
+        modules.set_options(self.where, MODULE, {**dict.fromkeys(self.stale), **values, "set-at": round(self.sent)})
+        self.stale = set()
 
     def refresh(self):
         """Say that palkit is still there. The module gives everything back two minutes after the last word, so
         that nothing stays when palkit is killed or the PC goes off."""
-        if self.used and time.time() - self.sent >= self.REPEAT:
+        if self.used and not 0 <= time.time() - self.sent < self.REPEAT:  # Below 0: the PC's clock was set back.
             self.sent = time.time()
             modules.set_options(self.where, MODULE, {"set-at": round(self.sent)})
 
     def close(self):
-        if self.used:  # Without its options the module puts the game's own values back.
-            modules.set_options(self.where, MODULE, dict.fromkeys((*self.used, "set-at")))
+        if self.used or self.stale:  # Without its options the module puts the game's own values back.
+            modules.set_options(self.where, MODULE, dict.fromkeys((*self.used, *self.stale, "set-at")))
 
 
 class MemoryNews:

@@ -341,7 +341,13 @@ def _section_lines(lines):
 
 
 def _content(lines):
-    return [line.strip() for line in lines if line.strip()]
+    """[(section, line)] without blank lines. The section belongs to it: the same line elsewhere means something else."""
+    found, section = [], ""
+    for line in filter(None, map(str.strip, lines)):
+        if line.startswith("["):
+            section = line.lower()
+        found.append((section, line))
+    return found
 
 
 def _same(a, b):

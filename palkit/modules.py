@@ -551,9 +551,15 @@ def _option_lines(module, options, settings):
     return lines
 
 
+def options_of(settings, name):
+    """{option: text} that settings.txt holds for one module."""
+    return {line.partition(".")[2]: value for line, value in settings.items() if line.startswith(f"{name}.")}
+
+
 def _left_by_palkit(settings, name):
     """Lines to take away: options that palkit sent while watching a game that is long over. They carry a time."""
-    return {line: None for line in settings if line.startswith(f"{name}.")} if f"{name}.set-at" in settings else {}
+    there = options_of(settings, name)
+    return {f"{name}.{option}": None for option in there} if "set-at" in there else {}
 
 
 def turn_on(where, name, options=None, accept_experimental=False, source=None):

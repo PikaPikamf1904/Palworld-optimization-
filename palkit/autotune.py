@@ -394,6 +394,18 @@ def _since(plan):
     return ([r for r in found if not regress.unlike(plan["baseline"][:1], [r])] or found)[:MOST_RUNS]
 
 
+def _none_yet(plan):
+    """Why there is nothing to compare with: no recording at all, or only ones that do not count."""
+    made = [r for r in history.records() if str(r.get("when") or "") > plan["applied_at"]]
+    if any((r.get("context") or {}).get("live_changes") for r in made):
+        return "palkit changed settings while you played the last recording, so it does not show this plan alone. Record " \
+               "again without 'Change settings while playing', then compare."
+    if made:
+        return "The recordings made since do not count: too little steady play, or the settings changed again. Record " \
+               "one more, then compare."
+    return "There is no recording yet with the settings as they are now. Record one, then compare."
+
+
 def evaluate():
     """Compare the recordings made since with the starting point. Saves and returns an evaluation."""
     data, plan = _open()
@@ -402,7 +414,7 @@ def evaluate():
     after = _since(plan)
     found = regress.compare(plan["baseline"], after, made)
     if not after:
-        found["doubts"] = ["There is no recording yet with the settings as they are now. Record one, then compare."]
+        found["doubts"] = [_none_yet(plan)]
     left = [s["title"] for s in _shown(plan, game)["steps"] if s["kind"] == "in-game" and s["done"] is False]
     if left:
         found["doubts"].insert(0, "Not done yet in the game's menu: " + "; ".join(left) + ".")
