@@ -402,20 +402,19 @@ def set_aside(game, key):
         except FileExistsError:
             number += 1
             store = game / ASIDE / f"{stamp}-{number}"
-    record = {"record": store.name, "id": key, "title": chosen["title"], "when": stamp,
-              "moved": []}
+    record = {"record": store.name, "id": key, "title": chosen["title"], "when": stamp, "moved": chosen["paths"]}
+    moved = []
     try:
+        # Written first: if the PC stops in between, put_back() still knows where everything belongs.
+        (store / "record.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
         for relative in chosen["paths"]:
-            source = game / relative
             target = store / "files" / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            os.rename(source, target)  # The same drive, so it moves in one step or not at all.
-            record["moved"].append(relative)
-            (store / "record.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+            os.rename(game / relative, target)  # The same drive, so it moves in one step or not at all.
+            moved.append(relative)
     except OSError as error:
-        for relative in record["moved"]:  # Do not leave half of it moved.
+        for relative in moved:  # Do not leave half of it moved.
             os.replace(store / "files" / relative, game / relative)
-        record["moved"] = []
         (store / "record.json").unlink(missing_ok=True)
         raise RuntimeError(f"could not move {chosen['title']} ({type(error).__name__}). Check that the game and "
                            "Steam are not using it, then try again") from error
@@ -447,6 +446,8 @@ def put_back(game, name):
         inside = os.path.realpath(target).startswith(os.path.realpath(game) + os.sep)
         if ".." in Path(relative).parts or not inside:
             left.append(f"{relative}: not a place inside the game")
+        elif target.exists() and not source.exists():
+            continue  # It was never moved, or somebody put it back by hand.
         elif target.exists():
             left.append(f"{relative}: something is there again, so the old copy stays in {ASIDE}/{record['record']}")
         elif not source.exists():

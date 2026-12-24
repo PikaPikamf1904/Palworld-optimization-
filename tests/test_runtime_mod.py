@@ -13,8 +13,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MOD = ROOT / "mod" / "PalkitRuntime"
 FAKE = ROOT / "tests" / "lua" / "fake_ue4ss.lua"
+TRACES = ROOT / "tests" / "lua" / "traces.lua"
 SERVER_EXE = "PalServer-Win64-Shipping-Cmd.exe"
 SERVER_SIZE = 148882944
+HEADERS = json.loads((MOD / "modules.json").read_text(encoding="utf-8"))["game_headers"]
 GC = "gc.TimeBetweenPurgingPendingKillObjects"
 ACTORS = "s.LevelStreamingActorsUpdateTimeLimit"
 PRIORITY = "s.PriorityAsyncLoadingExtraTime"
@@ -48,6 +50,19 @@ return {
 ON = "format=1\n"
 
 
+def write_program(path, size, header):
+    """A synthetic Windows program: `size` bytes, mostly empty, with the header fields the mod reads."""
+    with open(path, "wb") as program:
+        if header:
+            data = bytearray(256)
+            data[:2], data[60:64], data[128:132] = b"MZ", (128).to_bytes(4, "little"), b"PE\0\0"
+            data[152:154] = b"\x0b\x02"
+            for at, key in ((136, "time_stamp"), (208, "image_size"), (216, "checksum")):
+                data[at:at + 4] = header[key].to_bytes(4, "little")
+            program.write(data)
+        program.truncate(size)
+
+
 def lua_text(text):
     return "".join("\\%d" % byte for byte in text.encode("utf-8", "surrogateescape"))
 
@@ -58,15 +73,15 @@ def settings(*lines):
 
 @unittest.skipUnless(LUA, "Lua 5.4 is not installed")
 class Runtime(unittest.TestCase):
-    def play(self, scenario, size=SERVER_SIZE, exe=SERVER_EXE, extra=None, budget=60, patch=None):
+    def play(self, scenario, size=SERVER_SIZE, exe=SERVER_EXE, extra=None, budget=60, patch=None,
+             header="tested"):
         """Runs `scenario` in a fake game folder. Returns (events, results, printed text)."""
         with tempfile.TemporaryDirectory() as temp:
             game = Path(temp)
             folder = game / "Mods" / "PalkitRuntime"
             shutil.copytree(MOD, folder)
             if size is not None:
-                with open(game / exe, "wb") as program:
-                    program.truncate(size)
+                write_program(game / exe, size, HEADERS.get(exe) if header == "tested" else header)
             for name, source in (extra or {}).items():
                 (folder / "Scripts" / "modules" / (name + ".lua")).write_text(source, encoding="utf-8")
                 core = folder / "Scripts" / "core.lua"
@@ -117,7 +132,7 @@ for _, id in ipairs(load("core").MODULES) do
     local sides, options = {}, {}
     for side in pairs(def.sides) do sides[#sides + 1] = q(side) end
     for name, rule in pairs(def.options) do
-        local parts = { '"type":' .. q(rule.type), '"default":' .. q(rule.default) }
+        local parts = { '"type":' .. q(rule.type), '"default":' .. (rule.default == nil and "null" or q(rule.default)) }
         if rule.min then parts[#parts + 1] = '"min":' .. q(rule.min) end
         if rule.max then parts[#parts + 1] = '"max":' .. q(rule.max) end
         if rule.choices then
@@ -130,10 +145,15 @@ for _, id in ipairs(load("core").MODULES) do
     out[#out + 1] = '{"id":' .. q(def.id) .. ',"kind":' .. q(def.kind) .. ',"sides":[' .. table.concat(sides, ",") ..
         '],"options":{' .. table.concat(options, ",") .. '}}'
 end
-local files = {}
+local files, headers = {}, {}
 for name, size in pairs(load("engine").GAME_FILES) do files[#files + 1] = q(name) .. ":" .. size end
+for name, h in pairs(load("engine").GAME_HEADERS) do
+    headers[#headers + 1] = q(name) .. ':{"time_stamp":' .. h.time_stamp .. ',"image_size":' .. h.image_size ..
+        ',"checksum":' .. h.checksum .. '}'
+end
 print('{"runtime":' .. q(load("core").RUNTIME) .. ',"format":' .. load("settings").FORMAT ..
-      ',"game_files":{' .. table.concat(files, ",") .. '},"modules":[' .. table.concat(out, ",") .. ']}')
+      ',"game_files":{' .. table.concat(files, ",") .. '},"game_headers":{' .. table.concat(headers, ",") ..
+      '},"modules":[' .. table.concat(out, ",") .. ']}')
 """
         with tempfile.TemporaryDirectory() as temp:
             script = Path(temp) / "dump.lua"
@@ -142,7 +162,7 @@ print('{"runtime":' .. q(load("core").RUNTIME) .. ',"format":' .. load("settings
         self.assertEqual(done.returncode, 0, done.stderr)
         lua = json.loads(done.stdout)
         stated = json.loads((MOD / "modules.json").read_text(encoding="utf-8"))
-        for key in ("runtime", "format", "game_files"):
+        for key in ("runtime", "format", "game_files", "game_headers"):
             self.assertEqual(lua[key], stated[key], key)
         self.assertEqual([m["id"] for m in lua["modules"]], [m["id"] for m in stated["modules"]])
         for code, entry in zip(lua["modules"], stated["modules"]):
@@ -153,7 +173,10 @@ print('{"runtime":' .. q(load("core").RUNTIME) .. ',"format":' .. load("settings
                 self.assertIs(entry["experimental"], True)
                 for key in ("title", "description", "risk", "evidence"):
                     self.assertTrue(entry[key])
-                described = {name: {k: v for k, v in rule.items() if k != "help"} for name, rule in entry["options"].items()}
+                for rule in entry["options"].values():
+                    self.assertIn(rule.get("stamp_of", "when"), entry["options"].keys() | {"when"})
+                described = {name: {k: v for k, v in rule.items() if k not in ("help", "stamp_of")}
+                             for name, rule in entry["options"].items()}
                 self.assertEqual(code["options"], described)
 
     def test_nothing_ships_switched_on(self):
@@ -213,11 +236,13 @@ game.run(45)
         self.assertTrue(costs and all(c["calls"] > 0 and c["ms_total"] >= 0 for c in costs))
 
     def test_high_level_counts_one_kind_at_a_time_and_reads_tick_intervals(self):
-        scenario = settings("profiler=on", "profiler.level=high") + """
+        scenario = settings("profiler=on", "profiler.level=high", "profiler.counts=on") + """
 game.start()
 for _ = 1, 3 do game.source("FarMountain", "BP_BuildObject_PalBoxV2_C") end
-game.objects.PalMonsterCharacter = { game.thing({ GetActorTickInterval = function() return 0.2 end }),
-                                     game.thing({ GetActorTickInterval = function() return 0.4 end }) }
+local movement = game.thing({ GetComponentTickInterval = function() return 0.5 end })
+game.objects.PalMonsterCharacter = {
+    game.thing({ GetActorTickInterval = function() return 0.2 end, CharacterMovement = movement }),
+    game.thing({ GetActorTickInterval = function() return 0.4 end }) }
 game.run(260)
 """
         events, _, _ = self.play(scenario)
@@ -230,7 +255,21 @@ game.run(260)
         self.assertEqual((merged["objects_streaming_sources"], merged["streaming_sources_on"]), (3, 3))
         self.assertAlmostEqual(merged["pal_tick_interval_s"], 0.3)
         self.assertEqual(merged["objects_map_objects"], 0)
-        self.assertNotIn("pal_movement_tick_interval_s", merged)
+        self.assertAlmostEqual(merged["pal_movement_tick_interval_s"], 0.5)
+
+    def test_high_level_walks_no_objects_unless_counts_are_asked_for(self):
+        scenario = settings("profiler=on", "profiler.level=high") + """
+game.start()
+game.run(20)
+game.world()
+game.run(240)
+game.result("walks", game.walks)
+"""
+        events, results, _ = self.play(scenario)
+        self.assertEqual(results["walks"], "1", "only the search for the game instance")
+        samples = self.of(events, "sample", "profiler")
+        self.assertFalse([s for s in samples if "scan_ms" in s])
+        self.assertNotIn("game_base_camps", samples[-1], "-1 means the game does not count here")
 
     def test_the_two_threads_take_turns(self):
         scenario = settings("profiler=on") + """
@@ -313,6 +352,57 @@ game.result("gc", game.cvars["%s"])
         events, results, _ = self.play(scenario)
         self.assertEqual(results["gc"], "30.0")
         self.assertEqual(self.states(events, "gc-pacing"), ["on", "off"] * 4)
+
+    # -- options changed while running -------------------------------------------------
+
+    # A module that writes down what it sees, to show when it is restarted and what its options are.
+    SEES = """
+return {
+    id = "zz-live", kind = "profiler", sides = { server = true }, budget = 1, interval = 2, live_options = true,
+    options = { a = { type = "number", min = -5, max = 5 }, ["b-c"] = { type = "choice", choices = { "x", "y" } } },
+    start = function(ctx) ctx.emit("sample", { what = "start" }); ctx.state.seen = "" end,
+    step = function(ctx)
+        local now = tostring(ctx.opts.a) .. " " .. tostring(ctx.opts["b-c"])
+        if now ~= ctx.state.seen then ctx.state.seen = now; ctx.emit("sample", { what = now }) end
+    end,
+    stop = function(ctx) end,
+}
+"""
+
+    def test_live_options_reach_a_running_module_without_a_restart(self):
+        scenario = settings("zz-live=on") + """
+game.start()
+game.run(60)
+game.settings("format=1\\nzz-live=on\\nzz-live.a=-2.5\\n")
+game.run(20)
+game.settings("format=1\\nzz-live=on\\nzz-live.a=-2.5\\nzz-live.b-c=y\\n")
+game.run(20)
+game.settings("format=1\\nzz-live=on\\nzz-live.b-c=y\\n")
+game.run(20)
+game.settings("format=1\\nzz-live=on\\nzz-live.a=99\\n")
+game.run(20)
+"""
+        events, _, _ = self.play(scenario, extra={"zz-live": self.SEES})
+        self.assertEqual([e["what"] for e in self.of(events, "sample", "zz-live")],
+                         ["start", "nil nil", "-2.5 nil", "-2.5 y", "nil y"])
+        # A value out of range still turns the module off, as for every module.
+        self.assertEqual(self.states(events, "zz-live"), ["on", "off"])
+
+    def test_a_refused_module_with_live_options_is_reported_once(self):
+        refusing = self.SEES.replace('start = function(ctx) ctx.emit',
+                                     'start = function(ctx) if ctx.opts.a == nil then return false, "no a" end ctx.emit')
+        scenario = settings("zz-live=on") + """
+game.start()
+game.run(60)
+game.settings("format=1\\nzz-live=on\\nzz-live.b-c=x\\n")
+game.run(20)
+game.settings("format=1\\nzz-live=on\\nzz-live.b-c=y\\n")
+game.run(20)
+game.settings("format=1\\nzz-live=on\\nzz-live.a=1\\n")
+game.run(20)
+"""
+        events, _, _ = self.play(scenario, extra={"zz-live": refusing})
+        self.assertEqual(self.states(events, "zz-live"), ["refused", "on"])
 
     # -- bad input -------------------------------------------------------------------
 
@@ -415,6 +505,35 @@ print("RESULT ok")
                 levels = {s["level"] for s in self.of(events, "sample", "profiler")}
                 self.assertEqual(levels, {"normal"}, "high is not used on an untested version")
 
+    def test_the_right_size_with_another_header_is_refused(self):
+        scenario = settings("gc-pacing=on", "gc-pacing.when=always") + 'game.start() game.run(60) ' \
+            + 'game.result("commands", #game.commands)'
+        good = HEADERS[SERVER_EXE]
+        others = [None] + [dict(good, **{key: good[key] + 1}) for key in good]
+        for header in others:
+            with self.subTest(header=header):
+                events, results, _ = self.play(scenario, header=header)
+                refused = self.of(events, "module", "gc-pacing")
+                self.assertEqual([(e["state"], e["reason"]) for e in refused], [("refused", "version")])
+                self.assertEqual(results["commands"], "0")
+        events, _, _ = self.play(scenario)
+        start = self.of(events, "start")[0]
+        self.assertEqual((start["game_time_stamp"], start["game_image_size"], start["game_checksum"]),
+                         (good["time_stamp"], good["image_size"], good["checksum"]))
+        self.assertEqual(self.states(events, "gc-pacing"), ["on"])
+
+    def test_each_refusal_says_which_kind_it_is(self):
+        scenario = settings("far-sources=on", "gc-pacing=on") + 'game.side = "%s" game.start() game.run(60)'
+        cases = [("client", SERVER_SIZE, SERVER_EXE, "side", "side"),
+                 ("server", SERVER_SIZE + 1, SERVER_EXE, "version", "version"),
+                 ("server", None, SERVER_EXE, "file", "file"),
+                 ("server", 123456, "Palworld-Win64-Shipping.exe", "untested", "untested")]
+        for side, size, exe, far, gc in cases:
+            with self.subTest(side=side, size=size, exe=exe):
+                events, _, _ = self.play(scenario % side, size=size, exe=exe)
+                for module, word in (("far-sources", far), ("gc-pacing", gc)):
+                    self.assertEqual([e["reason"] for e in self.of(events, "module", module)], [word])
+
     def test_a_client_program_size_is_reported_but_not_trusted(self):
         events, _, _ = self.play(settings("gc-pacing=on") + 'game.side = "listen" game.start() game.run(60)',
                                  size=123456, exe="Palworld-Win64-Shipping.exe")
@@ -504,7 +623,8 @@ game.result("removed", game.cvars["%s"])
         self.assertEqual(results["on"], "60.0 3.0 5.0")
         self.assertEqual(results["off"], "30.0 5.0 15.0")
         self.assertEqual((results["changed"], results["removed"]), ("45.0", "30.0"))
-        self.assertEqual(self.states(events, "gc-pacing"), ["on", "off", "on", "off", "on", "off"])
+        # Changing only busy-interval no longer restarts the module (live options).
+        self.assertEqual(self.states(events, "gc-pacing"), ["on", "off", "on", "off"])
 
     # -- worlds ------------------------------------------------------------------------
 
@@ -663,7 +783,7 @@ end
 game.run(60) now("nobody")
 local player = game.player(0)
 game.run(5) now("normal")
-for _ = 1, 20 do player.at[1] = player.at[1] + 1500 game.beat() end now("flying")
+for _ = 1, 20 do player.at[1] = player.at[1] + 400 game.beat() end now("walking")
 game.stalled = true player.at[1] = player.at[1] + 100000 game.pass(40) game.stalled = false
 game.run(5) now("late")
 player.at[1] = player.at[1] + 500000 game.run(3) now("teleport")
@@ -673,7 +793,7 @@ table.remove(game.players) game.run(5) now("gone")
         events, results, _ = self.play(scenario)
         self.assertEqual(results["nobody"], "5.0 15.0")
         self.assertEqual(results["normal"], "3.0 5.0")
-        self.assertEqual(results["flying"], "3.0 5.0")
+        self.assertEqual(results["walking"], "3.0 5.0", "8 m/s is below the fast speed")
         self.assertEqual(results["late"], "3.0 5.0", "a long wait between looks is not a teleport")
         self.assertEqual(results["teleport"], "5.0 20.0")
         self.assertEqual(results["settled"], "3.0 5.0")
@@ -719,6 +839,278 @@ log.flush()
                          {"inf": None, "nan": None, "whole": 3, "half": 2.5, "yes": True})
         for event in lines:
             self.assertTrue({"t", "up", "ev"} <= set(event))
+
+
+@unittest.skipUnless(LUA, "Lua 5.4 is not installed")
+class Policies(unittest.TestCase):
+    """The two pure decision files on synthetic movement and situations (tests/lua/traces.lua)."""
+
+    def trace(self, program):
+        with tempfile.TemporaryDirectory() as temp:
+            script = Path(temp) / "trace.lua"
+            script.write_text(program, encoding="utf-8")
+            done = subprocess.run([LUA, str(TRACES), str(MOD / "Scripts"), str(script)],
+                                  capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr)
+        return dict((line.split(" ", 2) + [""])[1:3] for line in done.stdout.splitlines()
+                    if line.startswith("RESULT "))
+
+    # -- stream-pacing -----------------------------------------------------------------
+
+    def test_walking_and_running_change_nothing_after_the_first_setting(self):
+        results = self.trace("""
+local run = T.stream()
+local p = run.player(1)
+run.go(5)
+p.speed = 4 run.go(60) T.result("walking", run.show())
+p.speed = 9 run.go(60) T.result("running", run.show())
+T.result("history", run.history())
+""")
+        self.assertEqual((results["walking"], results["running"]), ("normal 3 5", "normal 3 5"))
+        self.assertEqual(results["history"], "3/5", "one change: from the game's values to the normal ones")
+
+    def test_a_fast_mount_gets_half_and_a_long_flight_all_of_the_raise(self):
+        results = self.trace("""
+local run = T.stream()
+local p = run.player(1)
+run.go(5)
+p.speed = 18 run.go(2) T.result("first_seconds", run.show())
+run.go(8) T.result("mount", run.show())
+p.speed = 40 run.go(120) T.result("flight", run.show())
+p.speed = 0 run.go(3) T.result("just_stopped", run.show())
+run.go(30) T.result("stopped", run.show())
+T.result("history", run.history())
+T.result("closest", run.closest())
+""")
+        self.assertEqual(results["first_seconds"], "normal 3 5", "a speed counts only when it lasts")
+        self.assertEqual(results["mount"], "fast 4 10")
+        self.assertEqual(results["flight"], "fast 5 15")
+        self.assertEqual(results["just_stopped"], "fast 5 15")
+        self.assertEqual(results["stopped"], "normal 3 5")
+        self.assertEqual(results["history"], "3/5 4/10 5/15 4/10 3/5", "down again in the same steps")
+        self.assertGreaterEqual(float(results["closest"]), 3)
+
+    def test_sharp_turns_and_speeds_near_a_limit_do_not_flap(self):
+        results = self.trace("""
+local run = T.stream()
+local p = run.player(1)
+run.go(5)
+p.speed = 35
+for i = 1, 200 do p.heading = (i % 7) * 1.3 run.step(1) end
+T.result("turns", run.history())
+local near = T.stream()
+local q = near.player(1)
+near.go(5)
+for i = 1, 300 do q.speed = (i % 2 == 0) and 12 or 16 near.step(1) end
+T.result("near_one", near.history())
+for i = 1, 300 do q.speed = (i % 9 < 3) and 2 or 30 near.step(1) end
+T.result("changes", #near.changes)
+T.result("closest", near.closest())
+""")
+        self.assertEqual(results["turns"], "3/5 5/15")
+        self.assertIn(results["near_one"], ("3/5", "3/5 4/10"), "settles instead of going back and forth")
+        self.assertLessEqual(int(results["changes"]), 6)
+        self.assertGreaterEqual(float(results["closest"]), 1)
+
+    def test_a_jump_is_followed_by_recovery_and_a_smooth_return(self):
+        results = self.trace("""
+local run = T.stream({ burst_priority = 20 })
+local p = run.player(1)
+run.go(10)
+p.x = p.x + 500000 run.step(1) T.result("jump", run.show())
+run.go(18) T.result("still", run.show())
+run.go(25) T.result("after", run.show())
+T.result("history", run.history())
+T.result("jumps", table.concat(run.jumps, " "))
+T.result("modes", table.concat(run.modes, " "))
+""")
+        self.assertEqual(results["jump"], "recovery 5 20")
+        self.assertEqual(results["still"], "recovery 5 20")
+        self.assertEqual(results["after"], "normal 3 5")
+        self.assertEqual(results["history"], "3/5 5/20 4/12.5 3/5")
+        self.assertEqual(results["jumps"], "5000")
+        self.assertEqual(results["modes"], "normal recovery normal")
+
+    def test_late_looks_are_neither_speed_nor_a_jump(self):
+        results = self.trace("""
+local run = T.stream()
+local p = run.player(1)
+run.go(10)
+p.speed = 25
+for _ = 1, 6 do run.step(8) end
+T.result("late", run.show())
+T.result("jumps", #run.jumps)
+""")
+        self.assertEqual((results["late"], results["jumps"]), ("normal 3 5", "0"))
+
+    def test_very_low_and_uneven_frame_rates_still_give_the_right_speed(self):
+        results = self.trace("""
+local run = T.stream()
+local p = run.player(1)
+run.go(5)
+p.speed = 40
+local gaps = { 1.2, 0.05, 2.8, 0.2, 1.0, 0.01, 4.5, 1.4 }
+for i = 1, 60 do run.step(gaps[(i % #gaps) + 1]) end
+T.result("flight", run.show())
+T.result("speed", math.floor(run.out.speed + 0.5))
+T.result("jumps", #run.jumps)
+""")
+        self.assertEqual((results["flight"], results["speed"], results["jumps"]), ("fast 5 15", "40", "0"))
+
+    def test_the_fastest_of_several_players_decides(self):
+        results = self.trace("""
+local run = T.stream()
+local a, b, c = run.player(1), run.player(2), run.player(3)
+run.go(10) T.result("standing", run.show())
+b.speed = 30 run.go(10) T.result("one_flies", run.show())
+b.speed = 0 c.speed = 16 run.go(20) T.result("another_rides", run.show())
+table.remove(run.players, 3) run.go(20) T.result("rider_left", run.show())
+table.remove(run.players) table.remove(run.players) run.go(1) T.result("a_moment", run.show())
+run.go(5) T.result("all_left", run.show())
+""")
+        self.assertEqual(results["standing"], "normal 3 5")
+        self.assertEqual(results["one_flies"], "fast 5 15")
+        self.assertEqual(results["another_rides"], "fast 4 10")
+        self.assertEqual(results["rider_left"], "normal 3 5")
+        self.assertEqual(results["a_moment"], "normal 3 5")
+        self.assertEqual(results["all_left"], "idle 5 15")
+
+    def test_missing_positions_and_a_replaced_character(self):
+        results = self.trace("""
+local run = T.stream()
+local p = run.player(1)
+p.unseen = true run.go(5) T.result("never_seen", run.show())
+p.unseen = false run.go(5) T.result("seen", run.show())
+p.unseen = true run.go(5) T.result("lost_briefly", run.show())
+run.go(10) T.result("lost_long", run.show())
+p.unseen = false run.go(5)
+-- mounting: another character a few metres away is not a jump and not a speed
+p.pawn, p.x = 7, p.x + 900 run.step(1) T.result("mounted", run.show() .. " " .. #run.jumps)
+-- death: no character for a while, then a new one far away
+p.unseen = true run.go(6)
+p.unseen, p.pawn, p.x = false, 8, p.x + 400000 run.step(1) T.result("respawn", run.show() .. " " .. #run.jumps)
+p.x = 0 / 0 run.go(3) T.result("nan", run.out.mode)
+""")
+        self.assertEqual(results["never_seen"], "unknown 5 15")
+        self.assertEqual(results["seen"], "normal 3 5")
+        self.assertEqual(results["lost_briefly"], "normal 3 5")
+        self.assertEqual(results["lost_long"], "unknown 5 15")
+        self.assertEqual(results["mounted"], "normal 3 5 0")
+        self.assertEqual(results["respawn"], "recovery 5 15 1")
+        self.assertIn(results["nan"], ("recovery", "normal"))
+
+    def test_a_new_world_starts_over_and_leaves_the_game_values_for_a_while(self):
+        results = self.trace("""
+local run = T.stream()
+local p = run.player(1)
+p.speed = 30 run.go(20) T.result("before", run.show())
+run.world, p.x = 2, 900000 run.step(1) T.result("new", run.show())
+run.go(8) T.result("still", run.show())
+p.speed = 0 run.go(20) T.result("then", run.show())
+T.result("jumps", #run.jumps)
+""")
+        self.assertEqual(results["before"], "fast 5 15")
+        self.assertEqual(results["new"], "transition 5 15")
+        self.assertEqual(results["still"], "transition 5 15")
+        self.assertEqual(results["then"], "normal 3 5")
+        self.assertEqual(results["jumps"], "0", "positions of the old world are forgotten")
+
+    def test_many_map_areas_at_once_are_recovery_and_an_empty_world_is_left_alone(self):
+        results = self.trace("""
+local run = T.stream()
+run.go(10) T.result("empty", run.show() .. " " .. #run.changes)
+local p = run.player(1)
+run.go(10)
+run.levels = 140 run.step(1) T.result("burst", run.show())
+run.go(40) T.result("after", run.show())
+local always = T.stream({ always = true })
+always.go(10) T.result("always", always.show())
+""")
+        self.assertEqual(results["empty"], "idle 5 15 0")
+        self.assertEqual(results["burst"], "recovery 5 15")
+        self.assertEqual(results["after"], "normal 3 5")
+        self.assertEqual(results["always"], "normal 3 5")
+
+    # -- gc-pacing ---------------------------------------------------------------------
+
+    def test_gc_pressure_takes_the_interval_back(self):
+        results = self.trace("""
+local run = T.gc()
+run.measured("normal") run.go(10) T.result("normal", run.show())
+run.measured("elevated") run.go(5) T.result("elevated", run.show())
+run.measured("high") run.go(5) T.result("high", run.show())
+run.measured("critical") run.go(5) T.result("critical", run.show())
+run.measured("normal") run.go(100) T.result("calm", run.show())
+run.measured("normal") run.go(30) T.result("over", run.show())
+run.measured("unknown") run.go(5) T.result("unknown", run.show())
+""")
+        self.assertEqual(results["normal"], "active 60")
+        self.assertEqual(results["elevated"], "active 45")
+        self.assertEqual(results["high"], "pressure 30")
+        self.assertEqual(results["critical"], "pressure 30")
+        self.assertEqual(results["calm"], "recovery 30", "not at once after a shortage")
+        self.assertEqual(results["over"], "active 60")
+        self.assertEqual(results["unknown"], "pressure 30")
+
+    def test_gc_old_future_or_missing_measurements_count_as_unknown(self):
+        results = self.trace("""
+local run = T.gc()
+run.measured("normal") run.go(110) T.result("fresh", run.show())
+run.go(20) T.result("old", run.show())
+run.pressure_at = run.unix + 3600 run.go(5) T.result("future", run.show())
+run.pressure_at = nil run.go(5) T.result("no_time", run.show())
+run.pressure = nil run.go(40) T.result("nothing_measures", run.show())
+""")
+        self.assertEqual(results["fresh"], "active 60")
+        self.assertEqual(results["old"], "pressure 30")
+        self.assertEqual(results["future"], "pressure 30")
+        self.assertEqual(results["no_time"], "pressure 30")
+        self.assertEqual(results["nothing_measures"], "active 60", "without palkit: the other guards only")
+
+    def test_gc_players_loading_worlds_and_never_below_the_game(self):
+        results = self.trace("""
+local run = T.gc()
+run.players = 0 run.go(20) T.result("idle", run.show())
+run.players = 4 run.go(20) T.result("players", run.show())
+run.levels = 120 run.go(5) T.result("loading", run.show())
+run.go(130) T.result("loaded", run.show())
+run.players = nil run.go(5) T.result("uncounted", run.show())
+run.players = 1 run.go(40)
+run.world = 2 run.go(5) T.result("world", run.show())
+run.go(70) T.result("settled", run.show())
+T.result("history", run.history())
+local slow = T.gc()
+slow.game = 90 slow.current = 90 slow.go(20) T.result("never_shorter", slow.show() .. " " .. #slow.changes)
+""")
+        self.assertEqual(results["idle"], "idle 30")
+        self.assertEqual(results["players"], "active 60")
+        self.assertEqual(results["loading"], "loading 30")
+        self.assertEqual(results["loaded"], "active 60")
+        self.assertEqual(results["uncounted"], "idle 30")
+        self.assertEqual(results["world"], "transition 30")
+        self.assertEqual(results["settled"], "active 60")
+        self.assertEqual(results["never_shorter"], "active 90 0")
+        self.assertEqual(results["history"], "60 30 60 30 60 30 60")
+
+    def test_gc_a_longer_interval_waits_but_a_shorter_one_does_not(self):
+        results = self.trace("""
+local run = T.gc()
+run.go(10)
+for i = 1, 40 do run.players = (i % 2 == 0) and 1 or 0 run.step(5) end
+local raised, last, closest = 0, nil, math.huge
+for _, c in ipairs(run.changes) do
+    if c.seconds > 30 then
+        if last then closest = math.min(closest, c.at - last) end
+        last, raised = c.at, raised + 1
+    end
+end
+T.result("closest", closest)
+run.players = 1 run.go(40)
+run.players = 0 run.step(1) T.result("left", run.show())
+""")
+        self.assertGreaterEqual(float(results["closest"]), 30)
+        self.assertEqual(results["left"], "idle 30")
+
 
 
 if __name__ == "__main__":

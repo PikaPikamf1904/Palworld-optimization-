@@ -1067,6 +1067,17 @@ class BundleTest(Temp):
             self.assertIn("(name)", text)
             self.assertIn("was damaged", text)
 
+    @unittest.skipIf(system.IS_WINDOWS, "links need extra rights on Windows")
+    def test_bundle_does_not_follow_links(self):
+        folder = self.dir / "results" / "diagnose-1"
+        folder.mkdir(parents=True)
+        (self.dir / "private.txt").write_text("not for others")
+        (folder / "notes.txt").symlink_to(self.dir / "private.txt")
+        (folder / "report.md").write_text("a report")
+        with mock.patch.object(recorder, "RESULTS", self.dir / "results"):
+            with zipfile.ZipFile(bundle.create(self.dir / "b.zip", only=folder)) as archive:
+                self.assertEqual(archive.namelist(), ["results/diagnose-1/report.md", "manifest.txt"])
+
     def test_bundle_never_holds_saves(self):
         results = self.dir / "results" / "r"
         results.mkdir(parents=True)

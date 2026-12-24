@@ -119,5 +119,6 @@ def _on_purpose(text, changed):
         return False
     return "settings or Engine.ini changed" in text or "settings profile" in text or \
         ("resolution" in text and "resolution" in changed) or \
+        ("upscaling" in text and "upscaling" in changed) or \
         ("frame limit" in text and bool({"raise-limit", "set-limit"} & set(changed))) or \
         ("runtime modules" in text and any(str(c).startswith("module:") for c in changed))

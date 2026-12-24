@@ -1,7 +1,8 @@
 -- A small stand-in for UE4SS 3.0.1 and the game, for tests/test_runtime_mod.py.
 -- Usage: lua fake_ue4ss.lua <Scripts folder of the mod> <scenario.lua>
 -- It fails the way the real one does: using a destroyed object raises something that is not a
--- text, a missing property is an invalid object, and FindAllOf returns nil when there is none.
+-- text, a missing property is an invalid object, and a reference to a destroyed object reads as
+-- invalid.
 local scripts, scenario = arg[1], arg[2]
 
 local now = 1000.0
@@ -41,6 +42,10 @@ local function object(fields)
         if key == "GetAddress" then return function() return fields.address end end
         local found = fields[key]
         if found == nil then return invalid end
+        -- The engine clears a reference to an object that was destroyed.
+        if type(found) == "table" and getmetatable(found) and found.fields and not found.fields.alive then
+            return invalid
+        end
         return found
     end })
 end
@@ -62,6 +67,7 @@ local function new_world()
         HasBegunPlay = function() return game.begun end,
         PlayerArray = array(function() return #game.players end),
         GetServerFrameTime = function() return 16.7 end,
+        BaseCampCount = -1, ServerBaseCampMonsterCount = -1, ServerWildMonsterCount = -1,
     })
 end
 
@@ -102,15 +108,22 @@ function game.player(x)
     return player
 end
 
--- Streaming sources: kind "FarMountain" on a Pal Box is the one far-sources may touch.
+local function add(class, item)
+    local list = game.objects[class] or {}
+    list[#list + 1] = item
+    game.objects[class] = list
+end
+
+-- Streaming sources: kind "FarMountain" on a Pal Box is the one far-sources may touch. The source
+-- is a named property of its owner, and a Pal Box is listed under its class.
 function game.source(kind, owner_class, options)
     options = options or {}
-    local owner = object({ GetClass = function() return object({ GetFName = function() return name(owner_class) end }) end })
+    local owner = object({})
     local source = object({})
     local fields = source.fields
     fields.on = true
-    fields.GetFName = function() return name("WorldPartitionStreamingSource_" .. kind) end
-    fields.GetOuter = function() return owner end
+    owner.fields["WorldPartitionStreamingSource_" .. kind] = source
+    if owner_class:find("PalBox", 1, true) then add("PalBuildObjectBaseCampPoint", owner) end
     fields.IsStreamingSourceEnabled = function() return fields.on end
     fields.DisableStreamingSource = function()
         if options.cannot_disable then broken() end
@@ -120,10 +133,8 @@ function game.source(kind, owner_class, options)
         if options.cannot_enable then broken() end
         fields.on = true
     end
-    local list = game.objects.WorldPartitionStreamingSourceComponent or {}
-    list[#list + 1] = source
-    game.objects.WorldPartitionStreamingSourceComponent = list
-    return source
+    add("WorldPartitionStreamingSourceComponent", source)
+    return source, owner
 end
 
 function game.thing(fields) return object(fields) end
@@ -136,18 +147,17 @@ function StaticFindObject(path)
     if path == "/Script/Engine.Default__GameplayStatics" then return statics end
     return invalid
 end
-function FindFirstOf(class)
-    game.walks = game.walks + 1
-    if class == "PalGameInstance" then return instance end
-    return nil
-end
-function FindAllOf(class)
+function FindFirstOf() error("FindFirstOf walks every object: use engine.lua") end
+function FindAllOf() error("FindAllOf walks every object: use engine.objects") end
+-- Every call here counts as one walk over the game's objects.
+function FindObjects(count, class, object_name, required, banned, exact)
+    assert(object_name == nil and required == 0 and banned == 0x10, "class default objects must be left out")
     game.walks = game.walks + 1
     local live = {}
+    if class == "BP_PalGameInstance_C" and exact then live[1] = instance end
     for _, item in ipairs(game.objects[class] or {}) do
-        if item.fields.alive then live[#live + 1] = item end
+        if item.fields.alive and (count == 0 or #live < count) then live[#live + 1] = item end
     end
-    if #live == 0 then return nil end
     return live
 end
 -- Two loops at once would mean two threads in the mod's Lua memory.

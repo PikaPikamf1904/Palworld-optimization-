@@ -138,12 +138,17 @@ class Windows:
                             gpu_busy_pct=busy, cap=stats.detect_cap(values), state=state, memory=memory)
 
 
+# Settings of the kind that change while playing, but that the live-settings module does not offer: switching Lumen
+# or how textures are uploaded in the middle of play is a bigger step than the others.
+NOT_LIVE = {"lumen-gi", "lumen-reflections", "tsr-quality", "texture-upload-spread", "texture-upload-limit"}
+
+
 def live_steps(settings, game):
     """Steps the tuner may take in the running game: only where the value the game uses now is known."""
     steps = []
     for item in settings:
         now = profiles.preset_value(item, game)
-        if item.get("when") != "live" or now is None or not profiles.fitting([item], game)[0]:
+        if item.get("when") != "live" or item["id"] in NOT_LIVE or now is None or not profiles.fitting([item], game)[0]:
             continue
         between = [v for v in item["preset"]["values"] if min(now, item["value"]) < v < max(now, item["value"])]
         values = [now, *sorted(set(between), reverse=now > item["value"]), item["value"]]
