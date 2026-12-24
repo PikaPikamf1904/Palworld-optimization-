@@ -40,6 +40,9 @@ RULES = {
 ORDER = list(RULES)
 RANK = {"high": 0, "medium": 1, "low": 2}
 NOTES = ("loading", "crashes")  # Worth telling, but not "what is wrong".
+# Windows' own indexing, update and maintenance work: it ends by itself, and a player cannot usefully close it.
+HOUSEKEEPING = ("searchindexer", "searchprotocolhost", "searchfilterhost", "compattelrunner", "taskhostw", "tiworker",
+                "trustedinstaller", "mousocoreworker", "wuauclt", "mscorsvw", "ngentask", "devicecensus", "defrag")
 # Parts of Windows that are not programs a player could close.
 SYSTEM_NAMES = {"system", "memory compression", "registry", "dwm", "csrss", "services", "svchost", "explorer",
                 "audiodg", "wmiprvse", "runtimebroker", "steam", "steamwebhelper", "conhost"}
@@ -228,6 +231,13 @@ def _settings(facts):
     return {str(key).lower(): str(value) for key, value in found.items()}
 
 
+def program_line(facts):
+    program = _dict(facts.get("game_program"))
+    if not isinstance(program.get("name"), str) or _number(program.get("bytes")) is None:
+        return "Game program: not found."
+    return f"Game program: {program['name']}, {program['bytes']} bytes."
+
+
 def _capped_by_settings(settings, cap):
     limit = captures._number(settings.get("frameratelimit"))
     reasons = []
@@ -259,7 +269,9 @@ def _gameplay_findings(view):
         found.append(_finding(
             "graphics", confidence, title, numbers,
             ["A graphics driver problem.", "Heat or a power saving mode slowing the chip."],
-            "In the game's graphics menu, turn on FSR or lower the resolution one step, then run Diagnose again."))
+            "In the game's graphics menu, turn on FSR or lower the resolution one step, then run Diagnose again." +
+            # AMD does not recommend FSR frame generation below a base of 60 FPS (docs/low-end.md).
+            (" Leave frame generation off: it is not meant for frame rates this low." if view["usual_ms"] > 1000 / 60 else "")))
     elif kind == "cap":
         reasons = _capped_by_settings(settings, cap)
         found.append(_finding(
@@ -300,7 +312,8 @@ def _memory_finding(view):
         evidence.append(f"The game used {min(game):.1f} to {max(game):.1f} GB.")
     if paging >= 500:
         evidence.append(f"Windows read {paging:.0f} pages a second back from disk during a slow part.")
-    big = [p for p in view["big_programs"] if not p.lower().startswith(("palworld", "memory compression", "system", "steam"))]
+    big = [p for p in view["big_programs"]
+           if p.lower() not in SYSTEM_NAMES and not p.lower().startswith(("palworld", *HOUSEKEEPING, *SECURITY))]
     action = "Close other programs" + (f" (using the most: {', '.join(big[:3])})" if big else " (browsers first)") + \
              " and restart the PC before you play, then run Diagnose again."
     return [_finding("memory", confidence, "Memory is nearly full", evidence,
@@ -401,10 +414,15 @@ def _background_finding(view):
                 busy.append((row[0], percent))
     if not busy:
         return []
-    name, percent = busy[0]
-    security = name.lower().startswith(SECURITY)
-    action = (f"{name} looks like security software: let its scan finish before you play. Do not turn it off."
-              if security else f"Close {name} before you play (look it up first if you do not know it).")
+    closable = [name for name, _ in busy if not name.lower().startswith((*HOUSEKEEPING, *SECURITY))]
+    if closable:
+        action = f"Close {closable[0]} before you play (look it up first if you do not know it)."
+    elif any(name.lower().startswith(SECURITY) for name, _ in busy):
+        action = "Your security software was busy: let its scan finish before you play. Do not turn it off."
+    else:
+        action = ("Windows was indexing files or doing maintenance. Let it finish: leave the PC on and idle for "
+                  "a while, then run Diagnose again.")
+    percent = busy[0][1]
     return [_finding("background", "medium" if percent >= 15 else "low", "Other programs were using the processor",
                      [", ".join(f"{n} {p:.0f}%" for n, p in busy) + ", measured just before the game."],
                      ["It may have stopped by the time you played."], action)]
@@ -440,8 +458,10 @@ def _mod_findings(view):
     if runtime["failed"] and not (in_stack or others):
         action = "Turn the failed module off (palkit modules off NAME) and play again."
     else:
-        action = ("If you did not install a mod loader on purpose: close the game, move dwmapi.dll from "
-                  "Pal\\Binaries\\Win64 to your Desktop, and test again. Moving it back undoes this.")
+        # docs/yoga-7i-results.md: record what is there before anything is moved.
+        action = ("Delete nothing yet. First send the zip palkit made: it lists these files. Then, if you did not "
+                  "install a mod loader on purpose, close the game, move dwmapi.dll from Pal\\Binaries\\Win64 to "
+                  "your Desktop, and test again. Moving it back undoes this.")
     return [_finding("mod-conflict", "medium" if in_stack or runtime["failed"] else "low",
                      "A mod loader or mod is in the game", evidence,
                      ["The files may be left over and load nothing.", "The problem may be in the game, driver or save."],
@@ -500,7 +520,8 @@ def _summary(findings, view):
     notes = []
     inventory = _dict(view["facts"].get("inventory"))
     if inventory.get("loader") in ("ue4ss", "unclear") and (head or {}).get("id") != "mod-conflict":
-        notes.append("A mod loader is installed. If you did not put it there, check that first (see 'mod-conflict').")
+        notes.append("A mod loader is installed. If you did not put it there, send the zip before you change anything "
+                     "(see 'mod-conflict').")
     if view["runtime"]["freezes"] >= 3:
         for mod, count in view["runtime"]["freezes_near_action"].items():
             if count * 2 >= view["runtime"]["freezes"]:
@@ -595,7 +616,7 @@ def to_markdown(result):
         lines += [f"- {text}" for text in finding["evidence"]]
         lines += [f"- Next: {finding['action']}", f"- Could also be: {' '.join(finding['alternatives'])}",
                   f"- Confidence rule: {finding['rule']}", ""]
-    lines += ["## For developers", "", f"{result['seconds']} s recorded, {result['frames']} frames, "
+    lines += ["## For developers", "", program_line(result["facts"]), "", f"{result['seconds']} s recorded, {result['frames']} frames, "
               f"{result['gameplay_seconds']} s of play ({result['steady_seconds']} s steady).", "",
               "| From (s) | To (s) | Part | FPS | Longest frame (ms) | Graphics busy (%) | Game memory change (GB) |",
               "|---|---|---|---|---|---|---|"]

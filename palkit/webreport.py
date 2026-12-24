@@ -5,6 +5,8 @@ import json
 import math
 import statistics
 
+from . import analysis
+
 WIDTH, LEFT, RIGHT = 720, 46, 8
 LABELS = {"menu": "menu", "loading": "loading", "stall": "freeze", "steady": "steady play"}
 
@@ -204,7 +206,8 @@ def render(result):
             + f'</ul><p class="soft">How sure: {e(finding["rule"])}</p></details></section>')
     if not result["findings"]:
         parts.append("<section>No findings.</section>")
-    parts.append("<h2>For developers</h2><section><details><summary>Parts of the recording</summary>")
+    parts.append(f'<h2>For developers</h2><section><p class="soft">{e(analysis.program_line(result["facts"]))}</p>'
+                 "<details><summary>Parts of the recording</summary>")
     parts.append(_table(("From (s)", "To (s)", "Part", "FPS", "Longest (ms)", "Graphics busy (%)", "Game memory (GB)"),
                         [[p[k] for k in ("from", "to", "label", "fps", "longest_ms", "gpu_busy_pct", "game_ram_change_gb")]
                          for p in result["segments"][:200]]))

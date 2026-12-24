@@ -110,18 +110,13 @@ def target(game=None):
     game = Path(game) if game else facts.game_dir()
     if game is None or not game.is_dir():
         raise ModuleError("Palworld was not found. Install it with Steam and start it once")
-    folder = facts.binaries(game)
-    program, side = None, None
-    for name, kind in ((facts.CLIENT_PROGRAM, "client"), *((n, "server") for n in facts.SERVER_PROGRAMS)):
-        found = facts.find(folder, name)
-        if found and found.is_file():
-            program, side = found, kind
-            break
+    program = facts.game_program(game)
     if program is None:
         raise ModuleError(f"there is no Palworld program in {game}. Verify the game files in Steam")
     loader = facts.loader(game)
     mods = loader["mods_folder"]
-    return {"game": game, "program": program.name, "size": program.stat().st_size, "side": side,
+    side = "client" if program["name"].lower() == facts.CLIENT_PROGRAM.lower() else "server"
+    return {"game": game, "program": program["name"], "size": program["bytes"], "side": side,
             "loader": loader["state"], "loader_files": [f["name"] for f in loader["files"]],
             "folder": mods / NAME if mods else events_folder(game)}
 

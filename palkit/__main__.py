@@ -364,6 +364,8 @@ def cmd_troubleshoot(args):
     print("Checks\n" + checks.to_text(checks.run()))
     game = facts.game_dir()
     if game:
+        program = facts.game_program(game)
+        print(f"\n{analysis.program_line({'game_program': program})}")
         inventory = facts.inventory(game)
         print(f"\nMod loader: {inventory['loader']}")
         for item in inventory["loader_files"]:
@@ -375,8 +377,9 @@ def cmd_troubleshoot(args):
             print(f"UE4SS.log, last written {log['written']}: started {', '.join(log['started']) or 'no mods'}; "
                   f"{log['error_lines']} error lines")
         if inventory["loader"] != "none":
-            print("If you did not install a mod loader: close the game, move dwmapi.dll from Pal\\Binaries\\Win64 to "
-                  "your Desktop, and test again. Moving it back undoes this.")
+            print("Delete nothing yet. If you did not install a mod loader: first run palkit bundle and send the zip. "
+                  "Then close the game, move dwmapi.dll from Pal\\Binaries\\Win64 to your Desktop, and test again. "
+                  "Moving it back undoes this.")
     else:
         print("\nPalworld was not found, so its mods were not looked at.")
     crashes = facts.crashes(system.config_dir())

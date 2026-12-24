@@ -75,11 +75,11 @@ class TaskDialog:
         """The id of the button pressed."""
         ctypes = self.ctypes
         array = (self.Button * len(buttons))(*[self.Button(100 + i, label) for i, label in enumerate(buttons)])
-        flags = 0x8 | 0x01000000  # Esc closes; wide enough for its text.
+        flags = 0x8  # Esc closes.
         config = self.Config(cbSize=ctypes.sizeof(self.Config), dwFlags=flags | (0x10 if buttons else 0),
                              dwCommonButtons=common, pszWindowTitle=TITLE, pszMainInstruction=heading,
                              pszContent=text or None, cButtons=len(buttons), pButtons=array if buttons else None,
-                             nDefaultButton=default)
+                             nDefaultButton=default, cxWidth=340)  # Dialog units: room for a folder path.
         pressed = ctypes.c_int()
         result = self.show(ctypes.byref(config), ctypes.byref(pressed), None, None)
         if result != 0:

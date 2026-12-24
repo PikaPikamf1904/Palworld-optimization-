@@ -350,6 +350,16 @@ def crashes(folder, most=MOST_CRASHES):
             "mod_loader_in_stack": with_loader, "recent": recent}
 
 
+def game_program(game):
+    """Name and exact size of the game's program, or None. modules.json needs both before it can allow a build."""
+    folder = binaries(game) if game else None
+    for name in (CLIENT_PROGRAM, *SERVER_PROGRAMS):
+        path = find(folder, name) if folder else None
+        if path and path.is_file():
+            return {"name": path.name, "bytes": path.stat().st_size}
+    return None
+
+
 def pc_check(folder):
     """What diagnostics/pc/Check-PalPC.ps1 reads on Windows (power mode, drive type, page file and more).
 
@@ -386,6 +396,7 @@ def collect(folder=None, info=None):
     game = game_dir(steamapps)
     part("system", lambda: info or system.describe())
     part("checks", lambda: [list(row) for row in checks.run(result["system"])])
+    part("game_program", lambda: game_program(game))
     part("inventory", lambda: inventory(game))
     part("other_mods", lambda: other_mods(result["inventory"]))
     part("launch_options", launch_options)
