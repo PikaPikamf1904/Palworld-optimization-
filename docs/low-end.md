@@ -2,7 +2,7 @@
 
 For the Lenovo Yoga 7i with an Intel Core i7-1355U, Iris Xe graphics and 16 GB of memory.
 
-**Status:** nothing has been measured on this laptop yet. Every target is a hypothesis until a benchmark on the Yoga 7i confirms it.
+**Status:** three short recordings show what limits this laptop ([results](yoga-7i-results.md)). No setting has been tested on it. Every target is a hypothesis until a benchmark on the Yoga 7i confirms it.
 
 **Labels:** *Static* = from a linked source or project file ([sources](low-end-sources.md)). *Runtime* = observed in this project's runs, with the build named. *Hypothesis* = expected, not measured. *Untested* = a suggestion with no evidence yet.
 
@@ -21,7 +21,7 @@ For the Lenovo Yoga 7i with an Intel Core i7-1355U, Iris Xe graphics and 16 GB o
 
 ## 1. Genuine runtime optimizations
 
-These change how the game does its work and should lose no visible detail. None is measured on this laptop yet.
+These change how the game does its work and should lose no visible detail. None has been tested on this laptop yet.
 
 - `stream-actor-budget` and `stream-priority-time` (the `vanilla-plus` profile) spread world loading over more frames (Hypothesis; `config/settings.json`, S7).
 - Measure the profile with the same in-game settings in every run. Palkit runs five launches per arm by default, with two 60 s recordings in each:

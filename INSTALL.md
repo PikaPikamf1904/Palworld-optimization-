@@ -1,6 +1,6 @@
 # Install, update, uninstall
 
-This is a test package. It has not been released, and nobody has run it on a real Windows gaming PC or a Steam Machine yet.
+This is a test package. It has not been released, and it has only been used for a few short recordings on one Windows laptop. Nobody has run it on a Steam Machine yet.
 
 ## Windows 10 or 11
 

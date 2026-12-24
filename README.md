@@ -2,7 +2,7 @@
 
 Tools for finding out what makes Palworld slow, and settings profiles that can be undone completely. Built against v1.1.1.
 
-**No client benchmark has been run yet.** Every setting here is a hypothesis until a report in `results/` says otherwise. No FPS gain is claimed.
+**No settings have been compared in the game yet.** Three first recordings exist from [one laptop](docs/yoga-7i-results.md). Every setting here is a hypothesis until a report in `results/` says otherwise. No FPS gain is claimed.
 
 **GeForce NOW:** the game runs on NVIDIA's computers, so palkit cannot measure it or change its settings. Use palkit on a PC or Steam Machine that runs the game itself.
 

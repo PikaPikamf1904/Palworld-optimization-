@@ -4,7 +4,7 @@ Read this before you change anything. It applies to every agent, including Codex
 
 ## What this repo is
 
-Tools and settings profiles for testing Palworld v1.1.1 performance. No client benchmark has been run yet. Every setting is a hypothesis until a report in `results/` says otherwise.
+Tools and settings profiles for testing Palworld v1.1.1 performance. No settings have been compared in the game client yet; `docs/yoga-7i-results.md` holds the first recordings. Every setting is a hypothesis until a report in `results/` says otherwise.
 
 ## Layout
 
