@@ -3,6 +3,7 @@
 import atexit
 import io
 import math
+import os
 import select
 import shutil
 import signal
@@ -109,11 +110,22 @@ def stop_like_ctrl_c():
         signal.signal(number, on_signal)
 
 
+def command_shell():
+    return os.environ.get("COMSPEC") or "cmd.exe"
+
+
+def batch_arguments(path, arguments=""):
+    """What cmd.exe must be given to start a .cmd file in a folder with any name. Without /s and the outer pair
+    of quotes, cmd takes the path's own quotes away when it holds & or ( ), as folders of downloads often do."""
+    return f'/d /s /c ""{path}" {arguments}"'
+
+
 def run_as_admin(path, arguments=None):
-    """Open a file with administrator rights. Windows asks the user first."""
+    """Start a .cmd file with administrator rights. Windows asks the user first."""
     import ctypes
     started = 32
-    return ctypes.windll.shell32.ShellExecuteW(None, "runas", str(path), arguments, str(path.parent), 1) > started
+    return ctypes.windll.shell32.ShellExecuteW(None, "runas", command_shell(), batch_arguments(path, arguments or ""),
+                                               str(path.parent), 1) > started
 
 
 class StartKey:

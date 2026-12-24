@@ -173,14 +173,15 @@
         list(hw.notes), p("Suggested goal: " + tuning.recommended.target_fps + " FPS."), soft(tuning.recommended.why)));
       var applied = tuning.applied;
       var count = Object.keys(applied.settings || {}).length;
-      cards.push(card("Settings", p(count ? "palkit has " + count + " setting(s) applied (" + applied.profile + ")."
+      cards.push(card("Settings", p(count ? "palkit has " + many(count, "setting") + " applied (" + applied.profile + ")."
         : "palkit has no settings applied."), tuning.tuning ? soft("Tuning: " + tuning.tuning.next) : null,
         row(goTo("optimize", "Optimize"))));
     } else if (d.tuning && d.tuning.error) {
       cards.push(card("This PC", p(d.tuning.error)));
     }
     if (d.crashes.recent) {
-      cards.push(card("Crashes", p(d.crashes.recent + " crash(es) or unexpected stop(s) in the last two weeks."),
+      cards.push(card("Crashes", p(many(d.crashes.recent, "crash or unexpected stop", "crashes or unexpected stops") +
+        " in the last two weeks."),
         soft("Newest kind: " + d.crashes.newest + "."), row(goTo("troubleshoot", "See what to try"))));
     }
     if (d.unfinished.length) {
@@ -190,6 +191,9 @@
     out.push(soft("palkit " + d.version + ", made for Palworld " + d.tested + "."));
     return out;
   };
+
+  // "1 crash", "3 crashes".
+  function many(count, one, more) { return count + " " + (count === 1 ? one : more || one + "s"); }
 
   function when(text) { return text ? String(text).replace("T", " ").slice(0, 16) : ""; }
 
@@ -201,7 +205,7 @@
     if (d.problem) { out.push(h("div", { class: "notice" }, d.problem)); }
     var tuning = d.tuning, open = tuning && ["needs-baseline", "proposed", "applied"].indexOf(tuning.state) >= 0;
     var applied = Object.keys(d.applied.settings || {}).length;
-    out.push(card("Applied now", p(applied ? applied + " setting(s), " + d.applied.profile + "." : "Nothing. palkit has changed no setting."),
+    out.push(card("Applied now", p(applied ? many(applied, "setting") + ", " + d.applied.profile + "." : "Nothing. palkit has changed no setting."),
       applied ? row(button("Restore original settings", function () {
         confirmThen("Restore original settings?", ["palkit takes out everything it wrote into Engine.ini and turns its " +
           "modules off. What you chose in the game's own menu stays."], "Restore",
@@ -307,14 +311,15 @@
     var buttons = [];
     if (profile.fits.length) {
       buttons.push(button("Apply", function () {
-        var texts = ["palkit writes " + profile.fits.length + " setting(s) into Engine.ini. It replaces what it wrote before. " +
+        var texts = ["palkit writes " + many(profile.fits.length, "setting") + " into Engine.ini. It replaces what it wrote before. " +
           "Palworld must be closed. Restore undoes it."];
-        if (profile.skipped.length) { texts.push(profile.skipped.length + " line(s) are left out; the card says why."); }
+        if (profile.skipped.length) { texts.push(profile.skipped.length === 1 ? "1 line is left out; the card says why."
+            : profile.skipped.length + " lines are left out; the card says why."); }
         if (profile.experimental) { texts.push("This profile is experimental. " + profile.limitations); }
         texts.push("What you may see: " + profile.visual);
         confirmThen("Apply " + profile.title + "?", texts, "Apply", function () {
           run("apply_profile", { name: profile.id, confirmed: true }, function (r) {
-            say("Applied " + r.applied.length + " setting(s)." + (r.kept.length ? " Left as you set them: " + r.kept.join(", ") + "." : ""));
+            say("Applied " + many(r.applied.length, "setting") + "." + (r.kept.length ? " Left as you set them: " + r.kept.join(", ") + "." : ""));
           });
         });
       }, { key: "apply-" + profile.id, "aria-label": "Apply " + profile.title }));
@@ -627,7 +632,7 @@
         run("delete_preview", { keep: Number(keep.value) }, function (r) {
           if (!r.recordings.length) { say("Nothing to delete: there are no more recordings than you keep."); return; }
           var total = r.recordings.reduce(function (sum, x) { return sum + x.mb; }, 0);
-          confirmThen("Delete " + r.recordings.length + " old recording(s)?",
+          confirmThen("Delete " + many(r.recordings.length, "old recording") + "?",
             [r.recordings.map(function (x) { return x.id; }).join(", "), "About " + total.toFixed(1) + " MB. This cannot be undone."],
             "Delete", function () {
               run("delete_recordings", { names: r.recordings.map(function (x) { return x.id; }), confirmed: true }, function (done) {
@@ -659,7 +664,7 @@
     var out = [h("h2", null, "Crashes and unexpected stops")];
     var crashes = d.crashes;
     if (crashes.error) { out.push(p(crashes.error)); } else {
-      out.push(soft(crashes.reports + " crash report(s) and " + crashes.logs + " game log(s) read."));
+      out.push(soft("Read: " + many(crashes.reports, "crash report") + " and " + many(crashes.logs, "game log") + "."));
       crashes.missing.forEach(function (t) { out.push(soft(t)); });
       if (!crashes.groups.length) { out.push(p("No crash and no unexpected stop was found.")); }
       crashes.groups.slice(0, 8).forEach(function (g) {
@@ -749,11 +754,11 @@
       run("backup_make", { label: label.value }, function (r) { say(r["new"] ? "Copied and checked: " + r.name : "Nothing changed since " + r.name + "."); });
     }, { class: "primary" }))));
     saves.entries.forEach(function (e) {
-      var what = e.complete ? e.files + " file(s), " + e.worlds + " world(s)" + (e.mb === null ? "" : ", " + e.mb + " MB") : "Not finished. Do not rely on it.";
+      var what = e.complete ? many(e.files, "file") + ", " + many(e.worlds, "world") + (e.mb === null ? "" : ", " + e.mb + " MB") : "Not finished. Do not rely on it.";
       var controls = [];
       if (e.complete) {
         controls = [button("Check", function () {
-          run("backup_check", { name: e.name }, function (r) { say(r.damaged ? r.damaged + " file(s) are missing or changed." : "Complete."); }, true);
+          run("backup_check", { name: e.name }, function (r) { say(r.damaged ? many(r.damaged, "file is", "files are") + " missing or changed." : "Complete."); }, true);
         }, { key: "check-" + e.name, "aria-label": "Check " + e.name }),
           button("Restore", function () {
             confirmThen("Restore the saves of " + e.when + "?", ["Backup " + e.name + (e.label ? " (" + e.label + ")" : "") + " takes the place of your saves.",
@@ -778,7 +783,7 @@
       out.push(card("Tidy up", row(field("Keep the newest", keep), button("Show old copies", function () {
         run("backup_old", { keep: Number(keep.value) }, function (r) {
           if (!r.names.length) { say("There is nothing to tidy. A copy with a note is never removed."); return; }
-          confirmThen("Delete " + r.names.length + " old backup(s)?", [r.names.join(", "), "They are deleted for good."], "Delete them", function () {
+          confirmThen("Delete " + many(r.names.length, "old backup") + "?", [r.names.join(", "), "They are deleted for good."], "Delete them", function () {
             run("backup_delete", { names: r.names, confirmed: true }, function () { say("Tidied up."); });
           });
         }, true);

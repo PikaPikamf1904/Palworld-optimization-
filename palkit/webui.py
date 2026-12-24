@@ -96,12 +96,22 @@ def _spawn(words, log):
     """Start `palkit <words>` on its own, so that it goes on when this window is closed."""
     env = dict(os.environ, PYTHONPATH=str(recorder.ROOT), PYTHONUNBUFFERED="1")
     if os.name == "nt":  # Its own console, which the player sees. The .cmd keeps it open after an error.
-        return subprocess.Popen([str(recorder.ROOT / "Start-Here.cmd"), *words], cwd=recorder.ROOT, env=env,
+        arguments = ui.batch_arguments(recorder.ROOT / "Start-Here.cmd", subprocess.list2cmdline(words))
+        return subprocess.Popen(f'"{ui.command_shell()}" {arguments}', cwd=recorder.ROOT, env=env,
                                 creationflags=subprocess.CREATE_NEW_CONSOLE)
     command = [sys.executable, "-m", "palkit", *words]
     with open(log, "wb") as out:
         return subprocess.Popen(command, cwd=recorder.ROOT, env=env, stdin=subprocess.DEVNULL, stdout=out,
                                 stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def _end(process):
+    """Stop what _spawn started. On Windows that is a command window with Python inside it: both must go."""
+    if os.name == "nt" and getattr(process, "pid", None):
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True,
+                       stdin=subprocess.DEVNULL, timeout=30, check=False)
+    else:
+        process.terminate()
 
 
 def _needs_admin():
@@ -349,7 +359,7 @@ class Api:
         if folder is not None:
             diagnose.request_stop(folder)
         elif self.job["process"] is not None:
-            self.job["process"].terminate()
+            _end(self.job["process"])
         else:
             raise RuntimeError("it has not started yet. Close the other palkit window to cancel it")
         return {}
