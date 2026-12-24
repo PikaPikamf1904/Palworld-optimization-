@@ -22,7 +22,7 @@ from . import __version__, analysis, bundle, captures, facts, modules, profiles,
 
 STATUS = "status.json"
 STOP_FILE = "stop.request"  # Its being there asks the recording to stop. The palkit window writes it.
-MINUTES = 10
+MINUTES = 5
 LOW_DISK = 100 * 1024 ** 2  # Below this the recording stops, while there is still room for the report.
 # What can be collected besides the frames, which are always recorded.
 COLLECTORS = {
@@ -35,10 +35,10 @@ COLLECTORS = {
 }
 STANDARD = ("counters", "cores", "memory-detail", "events", "pc-check")
 MODES = {
-    "quick": {"title": "Quick", "minutes": 4, "collectors": ("counters", "cores", "memory-detail", "events"),
+    "quick": {"title": "Quick", "minutes": 3, "collectors": ("counters", "cores", "memory-detail", "events"),
               "text": "A first look. Too short to judge freezes that are rare."},
     "standard": {"title": "Standard", "minutes": MINUTES, "collectors": STANDARD,
-                 "text": "The one to use when in doubt."},
+                 "text": "The one to use when in doubt. Freezes that come rarely can be missed."},
     "detailed": {"title": "Detailed", "minutes": 20, "collectors": (*STANDARD, "extra-counters"),
                  "text": "For freezes that come now and then."},
 }
@@ -388,7 +388,7 @@ def compact(path):
             for row in reader:
                 if len(row) >= len(header):
                     writer.writerow([row[i] for i in keep])
-        temp.replace(path)
+        system.swap_in(temp, path)
     except (OSError, csv.Error):
         pass
     finally:
@@ -485,7 +485,7 @@ def monitor(capture, watch, key, minutes, attached, status, folder, observed=Non
                         return "time limit"
                 if now - start >= limit:
                     return "time limit"
-            time.sleep(0.1)
+            time.sleep(0.2)
     finally:
         status["cost"] = {"seconds": round(time.monotonic() - start), "palkit_cpu_s": round(time.process_time() - cpu, 2),
                           "helpers_cpu_s": _helper_cpu(capture.helper_pids())}
@@ -502,9 +502,9 @@ def _save_events(folder, since):
         (folder / "events.jsonl").write_text(lines, encoding="utf-8")
 
 
-def finish(folder, status, pack=True):
+def finish(folder, status, pack=True, html=False):
     """Analyse what was recorded, write the reports and the zip. Returns (result, zip path or None)."""
-    result = analysis.write(folder)
+    result = analysis.write(folder, html=html)
     status.update(state="analysed", headline=result["summary"]["headline"], play_seconds=result["gameplay_seconds"])
     save_status(folder, status)
     target = None
@@ -564,7 +564,7 @@ def new_crash(since):
     return bundle.scrub(found[-1]) if found else ""
 
 
-def run(minutes=None, launch=True, key_name="F9", show=True, observer=None, mode="standard", collectors=None,
+def run(minutes=None, launch=True, key_name="F9", html=False, observer=None, mode="standard", collectors=None,
         ticket="", scenario=""):
     """The whole diagnosis. Returns (folder, result).
 
@@ -684,19 +684,17 @@ def run(minutes=None, launch=True, key_name="F9", show=True, observer=None, mode
         except OSError as error:
             status["missing"] = status.get("missing", []) + [f"runtime mod events: {type(error).__name__}"]
     try:
-        result, packed = finish(folder, status)
+        result, packed = finish(folder, status, html=html)
     except OSError as error:
         why = "the disk is full" if error.errno == errno.ENOSPC else type(error).__name__
         raise DiagnoseError(f"the recording is kept in {folder}, but the report could not be written ({why}). "
                             "Free some space, then run: palkit analyze") from error
     ui.say("\n" + analysis.summary_text(result))
-    ui.say(f"\nThe full report: {folder / 'report.html'}")
+    ui.say(f"\nThe full report: {folder / ('report.html' if html else 'report.txt')}")
     if packed:
         ui.say(f"To send it to someone, send this one file: {packed}")
     cost = status.get("cost", {})
     ui.say(f"palkit itself used {cost.get('palkit_cpu_s')} s of processor time in {cost.get('seconds')} s of watching.")
-    if show and not system.game_running():
-        open_file(folder / "report.html")
     return folder, result
 
 

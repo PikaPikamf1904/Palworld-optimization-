@@ -46,7 +46,7 @@ MOST_BODY = 200_000
 IDLE_S = 600  # A hidden window may only report once a minute, and a player can be in the game for a long time.
 BYE_S = 8  # After "the window is closing": long enough for a reload to arrive.
 DONE = ("analysed", "cancelled")
-PREFS = {"stutter_ms": None, "diagnose_mode": "standard", "keep_recordings": 20, "classic_menu": False}
+PREFS = {"stutter_ms": None, "diagnose_mode": "standard", "keep_recordings": 20}
 
 
 class NotFound(LookupError):
@@ -282,7 +282,7 @@ class Api:
         collectors = _list(args, "collectors", 20) if mode == "custom" else None
         diagnose.plan(mode, minutes, collectors)  # Say what is wrong with the choice here, not in a new window.
         ticket = secrets.token_hex(8)
-        words = ["diagnose", "--mode", mode, "--ticket", ticket, "--no-open"]
+        words = ["diagnose", "--mode", mode, "--ticket", ticket, "--html"]
         if minutes is not None:
             words += ["--minutes", str(int(minutes))]
         if collectors is not None:
@@ -487,7 +487,7 @@ class Api:
 
     def reanalyse(self, args):
         threshold = _number(args, "stutter_ms", 20, 10_000, needed=False)
-        result = analysis.write(self._past(args), threshold)
+        result = analysis.write(self._past(args), threshold, html=True)
         return {"headline": result["summary"]["headline"], "stutter": result["stutter_text"]}
 
     def delete_preview(self, args):
@@ -616,8 +616,7 @@ class Api:
         if mode not in diagnose.MODES:
             raise ValueError("there is no such mode")
         data = {"stutter_ms": stutter, "diagnose_mode": mode,
-                "keep_recordings": int(_number(args, "keep_recordings", 1, 1000)),
-                "classic_menu": args.get("classic_menu") is True}
+                "keep_recordings": int(_number(args, "keep_recordings", 1, 1000))}
         profiles.USER.mkdir(exist_ok=True)
         profiles._replace(profiles.USER / "ui.json", (json.dumps(data, indent=1) + "\n").encode("utf-8"))
         return data

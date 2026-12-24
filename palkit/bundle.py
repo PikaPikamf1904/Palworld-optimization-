@@ -103,7 +103,8 @@ def _texts(only=None):
 ABOUT = (("frames.csv", "how long each frame took"), ("counters.csv", "processor, memory and drive use"),
          ("watch.csv", "memory and processor, about once a second"), ("events.jsonl", "what the runtime mod reported"),
          ("facts.json", "this PC, the game's settings and its mods"), ("status.json", "when and how it was recorded"),
-         ("report.html", "the report"), ("report.json", "the report as data"), ("report.md", "the report as text"),
+         ("report.html", "the report"), ("report.json", "the report as data"), ("report.txt", "the report as text"),
+         ("report.md", "the report with all details"),
          ("live.json", "what the limit was from moment to moment"),
          ("evidence.md", "what was found about ammo and jumping"), ("evidence.json", "the same as data"),
          ("check.txt", "the PC check"), ("system.json", "this PC"), ("crashes.txt", "crash reports, counted by kind"),
@@ -149,7 +150,7 @@ def create(target=None, only=None):
                 archive.writestr(name, data)
                 listed.append({"name": name, "kb": max(1, round(len(data) / 1024)), "what": _about(name)})
             archive.writestr("manifest.txt", _listing(listed))
-        part.replace(target)
+        system.swap_in(part, target)
     finally:
         part.unlink(missing_ok=True)  # Still there only if something failed.
     return target

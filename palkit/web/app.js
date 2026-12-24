@@ -807,13 +807,12 @@
     var mode = choose("diagnose_mode", d.modes.map(function (m) { return [m.id, m.title]; }), prefs.diagnose_mode);
     var stutter = h("input", { type: "number", min: "20", max: "10000", value: prefs.stutter_ms || "", placeholder: "auto", "data-key": "stutter" });
     var keep = h("input", { type: "number", min: "1", max: "1000", value: prefs.keep_recordings, "data-key": "keep" });
-    var classic = tick("Start with the simple menu instead of this window", { checked: prefs.classic_menu });
     return [
       card("Preferences", row(field("Diagnosis preselected", mode), field("Hitch limit for Analyse again, ms", stutter),
-        field("Recordings to keep", keep)), classic.row,
+        field("Recordings to keep", keep)),
         row(button("Save", function () {
           run("settings_save", { diagnose_mode: mode.value, stutter_ms: stutter.value ? Number(stutter.value) : null,
-            keep_recordings: Number(keep.value), classic_menu: classic.box.checked }, function () { say("Saved."); });
+            keep_recordings: Number(keep.value) }, function () { say("Saved."); });
         }, { class: "primary" }))),
       card("Send results to someone", p("One zip with results and facts about this PC. You see the list first."),
         row(button("Show what a zip would hold", function () { zipDialog(""); }))),

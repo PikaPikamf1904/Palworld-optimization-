@@ -7,7 +7,8 @@ if not exist "%~dp0palkit\__main__.py" (
 )
 call "%~dp0palkit.cmd" %*
 if errorlevel 1 goto hold
-rem After a plain start the window or menu was closed on purpose. After a command, leave the output readable.
+rem The menu was closed on purpose. After any other command, leave the output readable.
 if "%~1"=="" exit /b 0
+if "%~1"=="menu" exit /b 0
 :hold
 pause

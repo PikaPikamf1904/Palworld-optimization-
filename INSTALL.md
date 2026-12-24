@@ -8,7 +8,7 @@ Python and PresentMon are included. Nothing else is needed.
 
 1. Right-click the `.zip` > **Properties** > tick **Unblock** if it is there > OK. Otherwise Windows warns about every file.
 2. Right-click the `.zip` > **Extract All**. A folder such as `Documents\palkit` is fine.
-3. Double-click `Start-Here.cmd` and choose **1. Diagnose my game**. Then play as usual; there is nothing to press.
+3. Double-click `Start-Here.cmd` and choose **1. Diagnose my game**. Windows asks for permission and a new window goes on. Then play as usual; there is nothing to press. Afterwards the menu is shown again.
 
 Recording frames needs administrator rights, and Windows asks for them when you choose **Diagnose my game** or a benchmark. To avoid being asked, add your account to the "Performance Log Users" group and sign in again.
 
@@ -38,6 +38,8 @@ Nothing is installed in the system, so SteamOS updates do not affect it. If you 
 1. Choose **Restore original settings**, or run `palkit restore`. If you installed the module mod, run `palkit modules uninstall` too.
 2. Extract the new version into a new folder.
 3. Move `results`, `save-backups` and `my-settings` (your own profiles and AutoTune's state) across if you want to keep them.
+
+**From 0.5.0 to 0.5.1:** the text menu is back as the normal start, a diagnosis takes five minutes, and reports are plain text. Nothing else changes; your recordings, plan and profiles still work.
 
 **From 0.4 to 0.5:** the profile `low-end` is now `potato`, and `experiment-textures` is now `experimental`. The old names still work in commands, and a profile that 0.4 applied can be undone by 0.5. Old recordings still open.
 

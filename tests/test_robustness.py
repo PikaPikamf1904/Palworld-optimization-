@@ -344,5 +344,29 @@ class Parsers(Folder):
         self.assertTrue(report._sound({"hardware": {"gpu": ["a", "b"]}, "background": [["z", 9.0]]}))
 
 
+class SwapIn(unittest.TestCase):
+    def test_a_file_that_windows_holds_for_a_moment_is_tried_again(self):
+        with tempfile.TemporaryDirectory() as temp:
+            new, old = Path(temp) / "new", Path(temp) / "old"
+            real = os.replace
+            for windows, refusals, works in ((True, 3, True), (True, 99, False), (False, 1, False)):
+                new.write_text("new")
+                old.write_text("old")
+                answers = iter([PermissionError(13, "held")] * refusals)
+
+                def replace(a, b, answers=answers):
+                    error = next(answers, None)
+                    if error:
+                        raise error
+                    real(a, b)
+                with mock.patch.object(system, "IS_WINDOWS", windows), mock.patch.object(system.os, "replace", replace), \
+                        mock.patch.object(system.time, "sleep"):
+                    if works:
+                        system.swap_in(new, old)
+                    else:
+                        self.assertRaises(PermissionError, system.swap_in, new, old)
+                self.assertEqual(old.read_text(), "new" if works else "old")
+
+
 if __name__ == "__main__":
     unittest.main()

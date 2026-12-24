@@ -1114,6 +1114,25 @@ def summary_text(result):
     return "\n".join(lines)
 
 
+def to_text(result):
+    """The report for a terminal or Notepad: what a player needs, without tables and without the facts for developers."""
+    lines = ["PALKIT DIAGNOSIS", "", summary_text(result), "", "WHAT WAS FOUND"]
+    for finding in result["findings"]:
+        lines += ["", f"* {finding['title']} ({finding['confidence']} confidence)"]
+        lines += [f"    {text}" for text in finding["evidence"]]
+        lines += [f"    Next: {finding['action']}", f"    What that costs: {finding['cost']}"]
+    lines += ["", "STUTTER", ""] + [f"  {text}" for text in result["stutter_text"]]
+    lines += [f"  At {m['t']} s: {m['ms']} ms, {m['part']}. {'; '.join(m['nearby']) or 'Nothing else was seen then'}."
+              for m in result["worst"][:5]]
+    steady = result["metrics"]["steady"] or result["metrics"]["played"]
+    if steady:
+        lines += ["", "NUMBERS", ""] + [f"  {stats.METRICS[k][0]}: {steady[k]:.1f}" for k in stats.METRICS]
+    if result["missing"]:
+        lines += ["", "NOT MEASURED", ""] + [f"  {part['what']}: {part['means']}" for part in result["missing"]]
+    lines += ["", f"{result['seconds']} s recorded, {result['gameplay_seconds']} s of play ({result['steady_seconds']} s steady).", ""]
+    return "\n".join(lines)
+
+
 def to_markdown(result):
     lines = ["# Diagnosis", "", summary_text(result), "", "## Findings", ""]
     for finding in result["findings"]:
@@ -1147,14 +1166,19 @@ def to_markdown(result):
     return "\n".join(lines)
 
 
-def write(folder, stutter_ms=None):
-    """Analyse a recording and save report.md, report.json and report.html beside it. Returns the result."""
-    from . import webreport
+def write(folder, stutter_ms=None, html=False):
+    """Analyse a recording and save report.txt, report.md and report.json beside it, and report.html if asked for.
+    Returns the result."""
     recording = load(folder)
     result = diagnose(recording, stutter_ms)
     target = recording["folder"]
     (target / "report.md").write_text(to_markdown(result), encoding="utf-8", errors="replace")
     (target / "report.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    (target / "report.txt").write_text(to_text(result), encoding="utf-8", errors="replace")
+    if not html:
+        (target / "report.html").unlink(missing_ok=True)  # An older one would say something else.
+        return result
+    from . import webreport
     when = result["record"]["when"]
     earlier = [r for r in history.records(target.parent)
                if r["id"] != target.name and (not when or str(r.get("when") or "") < when)]

@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from palkit import analysis, captures, diagnose, dialogs, facts, menu, recorder, session, system, ui
+from palkit import __main__ as cli
 
 MB = 1024 ** 2
 
@@ -153,7 +154,7 @@ class Run(Temp):
                 mock.patch.object(system, "memory_available", return_value=None), \
                 mock.patch.object(facts, "collect", return_value={"collected": "now"}), \
                 mock.patch.object(facts, "game_dir", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out:
-            folder, result = diagnose.run(minutes=minutes, show=False, observer=observer, **options)
+            folder, result = diagnose.run(minutes=minutes, observer=observer, **options)
         return folder, result, made[0], out.getvalue()
 
     def test_from_start_to_zip(self):
@@ -164,7 +165,7 @@ class Run(Temp):
         self.assertEqual(result["findings"][0]["id"], "graphics")
         with zipfile.ZipFile(next(self.dir.glob("palkit-bundle-diagnose-*.zip"))) as archive:
             names = [n.rsplit("/", 1)[-1] for n in archive.namelist()]
-        for name in ("facts.json", "frames.csv", "watch.csv", "report.html", "report.md", "status.json"):
+        for name in ("facts.json", "frames.csv", "watch.csv", "report.txt", "report.md", "status.json"):
             self.assertIn(name, names)
         self.assertIn("The one thing to do next", out)
         self.assertEqual(diagnose.history()[0][0], folder)
@@ -306,8 +307,8 @@ class Run(Temp):
 
 class Modes(Temp):
     def test_the_three_modes_and_your_own(self):
-        self.assertEqual(diagnose.plan()[:2], ("standard", 10))
-        self.assertEqual(diagnose.plan("quick")[:2], ("quick", 4))
+        self.assertEqual(diagnose.plan()[:2], ("standard", 5))
+        self.assertEqual(diagnose.plan("quick")[:2], ("quick", 3))
         mode, minutes, collectors = diagnose.plan("detailed")
         self.assertEqual((mode, minutes, "extra-counters" in collectors), ("detailed", 20, True))
         self.assertEqual(diagnose.plan("standard", minutes=7)[:2], ("custom", 7))
@@ -515,25 +516,48 @@ class Menu(Temp):
         with mock.patch.object(session, "unfinished", return_value=["route"]):
             more = [item.label for item in menu.top().items]
         self.assertEqual(more[:len(plain)], plain)
-        self.assertEqual((plain[0], len(plain)), ("Diagnose my game", 6))
-        self.assertIn("route", more[-1])
+        self.assertEqual(plain, ["Diagnose my game", "Optimize my game", "Check PC", "Check mod conflicts",
+                                 "Manage optimization modules", "View results", "Export diagnostics", "Restore original settings"])
+        self.assertEqual(more, plain)
+        with mock.patch.object(session, "unfinished", return_value=["route"]):
+            self.assertTrue(any("route" in item.label for item in menu.results(None).items))
 
     def test_walking_the_menu(self):
         ran = []
-        front = self.Front([0, 5, 1, None, 4], yes=True)  # Diagnose; More > Check this PC; back; Restore.
+        front = self.Front([0, 2, 6, 7, 0], yes=True)  # Diagnose; Check PC; Export; Restore > Restore.
         menu.Menu(ran.append, lambda: True, front).show()
-        self.assertEqual(ran, [["diagnose"], ["check"], ["restore"]])
+        self.assertEqual(ran, [["diagnose", "--from-menu"], ["check"], ["bundle"], ["restore"]])
 
     def test_nothing_is_done_without_a_yes(self):
         ran = []
-        menu.Menu(ran.append, lambda: True, self.Front([4, 5, 5], yes=False)).show()
+        menu.Menu(ran.append, lambda: True, self.Front([7, 0, 3], yes=False)).show()
         self.assertEqual(ran, [])
 
     def test_a_screen_that_cannot_be_built_says_why(self):
-        front = self.Front([3])
+        front = self.Front([4, 3])
         with mock.patch.object(facts, "game_dir", return_value=None):
             menu.Menu(lambda command: None, lambda: True, front).show()
-        self.assertTrue(front.messages)
+        self.assertEqual(len(front.messages), 2)
+
+    def test_every_plan_state_has_its_choices(self):
+        plan = {"target_fps": 30, "next": "Do this.", "steps": [1]}
+        for state, first in ((None, "Make a plan for a steady 30 FPS"), ("needs-baseline", "Make a plan for a steady 30 FPS"),
+                             ("proposed", "Apply the plan"), ("applied", "Compare"), ("kept", "Make a plan for a steady 30 FPS")):
+            with mock.patch.object(menu.autotune, "standing", return_value=state and {**plan, "state": state}):
+                screen = menu.optimize(None)
+            self.assertEqual(screen.items[0].label, first)
+            for item in screen.items:
+                if isinstance(item.action, list):
+                    cli.build_parser().parse_args(item.action)
+
+    def test_mods_are_only_moved_after_a_yes(self):
+        item = {"id": "loader", "title": "UE4SS", "what": "A mod loader", "paths": ["Pal/Binaries/Win64/dwmapi.dll"]}
+        for yes, ran in ((False, []), (True, [["set-aside", "loader", "--yes"]])):
+            done = []
+            with mock.patch.object(facts, "game_dir", return_value=self.dir), \
+                    mock.patch.object(facts, "can_set_aside", return_value=[item]):
+                menu.Menu(done.append, lambda: True, self.Front([3, 0], yes=yes)).show()
+            self.assertEqual(done, ran)
 
     def test_output_is_shown_again_in_a_window(self):
         front = self.Front([0])
@@ -551,6 +575,12 @@ class Dialogs(unittest.TestCase):
             self.assertEqual(dialogs.Terminal().choose(self.SCREEN), 1)
         self.assertEqual(out.getvalue().count("There is no choice"), 2)
 
+    def test_the_first_screen_ends_with_its_last_number_only(self):
+        for typed, wanted in ((["", "3"], None), (["2"], 1), (["0"], None)):
+            with mock.patch("builtins.input", side_effect=typed), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(dialogs.Terminal().choose(self.SCREEN, "Exit"), wanted)
+            self.assertIn("  3. Exit", out.getvalue())
+
     def test_a_failing_dialog_gives_way_to_the_terminal_for_good(self):
         broken = mock.Mock()
         broken.choose.side_effect = OSError("no display")
@@ -562,8 +592,8 @@ class Dialogs(unittest.TestCase):
         self.assertEqual(broken.choose.call_count, 1)
         self.assertFalse(front.windows)
 
-    def test_remote_shells_and_missing_tools_get_the_terminal(self):
-        with mock.patch.dict("os.environ", {"SSH_CONNECTION": "1", "PALKIT_UI": ""}), \
+    def test_the_terminal_is_used_unless_dialogs_were_asked_for(self):
+        with mock.patch.dict("os.environ", {"PALKIT_UI": ""}), \
                 mock.patch.object(dialogs, "native", side_effect=AssertionError("not asked")):
             self.assertFalse(dialogs.Front().windows)
         with mock.patch.dict("os.environ", {"DISPLAY": ":0"}), mock.patch("shutil.which", return_value=None), \

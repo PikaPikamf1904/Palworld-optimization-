@@ -241,7 +241,7 @@ def _shown(plan, game):
 def _next(plan, steps):
     state = plan["state"]
     if state == "needs-baseline":
-        return "Record a normal session with Standard diagnosis (10 minutes of ordinary play). Then ask for a plan again."
+        return "Choose 'Diagnose my game' and play normally until it stops by itself. Then ask for a plan again."
     if state == "proposed":
         if not steps:
             return "There is nothing to apply. Pick another goal or priority, or follow the advice above."
@@ -255,8 +255,14 @@ def _next(plan, steps):
             return "Undo is recommended. You can also keep the changes if you prefer the game this way."
         if found and found["advice"] == "keep":
             return "Keep is recommended."
-        return "Play the same place in the same way with Standard diagnosis, then choose Compare."
+        return "Play the same place in the same way with 'Diagnose my game', then choose Compare."
     return "Finished."
+
+
+def standing():
+    """The plan as the screens see it, or None. Unlike overview() it does not look at the PC, which takes seconds."""
+    plan = _load()["plan"]
+    return _shown(plan, _game()) if plan else None
 
 
 # ---------------------------------------------------------------- the steps

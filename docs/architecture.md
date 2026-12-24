@@ -8,7 +8,7 @@ recorder ─► frames.csv, counters.csv, watch.csv, events.jsonl
                │
                ├─► live (while recording) ─► tuner ─► live-settings module, or "next launch"
                ▼
-           analysis ─► report.json / report.html ─► history ─► regress ─► autotune ─► profiles ─► Engine.ini
+           analysis ─► report.json / report.txt ─► history ─► regress ─► autotune ─► profiles ─► Engine.ini
 ```
 
 Where things are kept: recordings in `results/`, copies of saves in `save-backups/`, own profiles (`profiles.json`) and
@@ -33,7 +33,8 @@ parts, decisions in functions that touch neither the disk nor the game, `None` f
 | `palkit/commands.py` | The terminal commands `tune` and `saves` |
 | `palkit/diagnose.py`, `analysis.py`, `captures.py`, `recorder.py` | Record and analyse |
 | `palkit/history.py`, `crashes.py`, `facts.py`, `webreport.py` | Past sessions, crashes, inventory, report page |
-| `palkit/webui.py`, `palkit/web/`, `menu.py`, `dialogs.py`, `__main__.py` | What the user sees |
+| `palkit/menu.py`, `dialogs.py`, `__main__.py` | What the user sees: the menu in the terminal, and the commands |
+| `palkit/webui.py`, `palkit/web/` | The same jobs on pages in a browser. Only the command `window` loads them |
 
 ## The result of an analysis (`report.json`)
 

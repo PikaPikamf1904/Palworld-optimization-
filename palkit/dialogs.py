@@ -1,6 +1,6 @@
-"""Show one menu as a Windows task dialog, a kdialog or zenity window, or numbered lines in the terminal.
+"""Show the menu as numbered lines in the terminal. With PALKIT_UI=dialog: a Windows task dialog, kdialog or zenity.
 
-No window stays open while a game is recorded. If a dialog cannot be shown, the terminal takes over.
+If a dialog cannot be shown, the terminal takes over.
 """
 
 import os
@@ -17,20 +17,22 @@ class Terminal:
     name = "terminal"
 
     def choose(self, screen, back="Back"):
-        """Index of the chosen item, or None to go back."""
+        """Index of the chosen item, or None to go back. The first screen's way out is its last number."""
+        top = back == "Exit"
+        last = len(screen.items) + 1 if top else 0
         while True:
             print(f"\n{screen.title}")
             if screen.text:
                 print(screen.text)
             for number, item in enumerate(screen.items, 1):
                 print(f"  {number}. {item.label}" + (f"  ({item.note})" if item.note else ""))
-            print(f"  0. {back}")
+            print(f"  {last}. {back}")
             choice = input("Type a number, then press Enter: ").strip()
-            if choice in ("0", ""):
+            if choice == "0" or choice == str(last) or not choice and not top:  # A stray Enter does not close palkit.
                 return None
             if choice.isdecimal() and 0 < int(choice) <= len(screen.items):
                 return int(choice) - 1
-            print(f"There is no choice '{choice}'. The numbers are 0 to {len(screen.items)}.")
+            print(f"There is no choice '{choice}'. The numbers are {min(1, last)} to {max(last, len(screen.items))}.")
 
     def confirm(self, title, text, yes):
         print(f"\n{title}\n{text}")
@@ -88,7 +90,7 @@ class TaskDialog:
 
     def choose(self, screen, back="Back"):
         labels = [item.label + (f"\n{item.note}" if item.note else "") for item in screen.items]
-        common = self.CLOSE if back == "Quit" else self.CANCEL
+        common = self.CLOSE if back == "Exit" else self.CANCEL
         pressed = self._dialog(screen.title, screen.text, labels, common)
         return pressed - 100 if 100 <= pressed < 100 + len(screen.items) else None
 
@@ -179,14 +181,13 @@ def native():
 
 
 class Front:
-    """Dialogs where possible, the terminal otherwise. One failed dialog means the terminal from then on."""
+    """The terminal, or dialogs where they were asked for. One failed dialog means the terminal from then on."""
 
     def __init__(self, choice=None):
         choice = choice or os.environ.get("PALKIT_UI", "")
-        remote = os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_CLIENT")
         self.terminal = Terminal()
         self.current = self.terminal
-        if choice != "terminal" and (choice == "dialog" or not remote):
+        if choice == "dialog":
             try:
                 self.current = native() or self.terminal
             except (OSError, AttributeError, ImportError, ValueError) as error:

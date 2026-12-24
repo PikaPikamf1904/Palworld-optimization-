@@ -23,7 +23,7 @@ ENDED = {"time limit": "time", "stopped with the key": "key", "stopped from the 
          "the game was closed": "closed"}
 # Folders palkit itself makes for a diagnosis, and the files it writes into them.
 FOLDER = re.compile(r"diagnose-\d{8}-\d{6}(-\d{1,4})?")
-OWN_FILES = ("frames.csv", "counters.csv", "watch.csv", "events.jsonl", "facts.json", "status.json", "report.md",
+OWN_FILES = ("frames.csv", "counters.csv", "watch.csv", "events.jsonl", "facts.json", "status.json", "report.md", "report.txt",
              "report.json", "report.html", "PalPC-report.txt", "manifest.txt", "live.json")
 
 

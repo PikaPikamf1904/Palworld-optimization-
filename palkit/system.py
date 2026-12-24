@@ -207,6 +207,19 @@ def only_one():
         yield
 
 
+def swap_in(temp, path):
+    """Put a finished file in place of another in one step. Windows refuses that for a moment while another program,
+    such as a virus scanner, has either of them open, so it is tried again for up to a second."""
+    for left in range(20, -1, -1):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            if not (IS_WINDOWS and left):
+                raise
+            time.sleep(0.05)
+
+
 def ini_fingerprint(path):
     """Hash of the settings in an ini file, ignoring order, case and comments."""
     path = Path(path)
