@@ -4,6 +4,7 @@ import contextlib
 import http.client
 import io
 import json
+import re
 import tempfile
 import threading
 import time
@@ -319,6 +320,28 @@ class Ending(Served):
 
         with mock.patch.object(webui, "open_window", open_window):
             self.assertTrue(webui.serve(say=lambda text: None))
+
+
+class Pages(unittest.TestCase):
+    """The real page files, read as text."""
+
+    def test_the_page_asks_nothing_of_the_outside_and_writes_no_markup(self):
+        folder = Path(__file__).resolve().parent.parent / "palkit/web"
+        for name in ("index.html", "app.js", "style.css"):
+            text = (folder / name).read_text(encoding="utf-8")
+            for word in ("http://", "https://", "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write",
+                         "eval(", "new Function", "@import", "url("):
+                self.assertNotIn(word, text, f"{name}: {word}")
+        page = (folder / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn(" style=", page)
+        self.assertNotIn("<style", page)
+        self.assertEqual(page.count("<script"), page.count('<script src="/app.js">'))
+
+    def test_every_action_the_page_names_exists(self):
+        text = (Path(__file__).resolve().parent.parent / "palkit/web/app.js").read_text(encoding="utf-8")
+        named = set(re.findall(r'\b(?:api|run)\("([a-z_]+)"', text))
+        self.assertGreater(len(named), 30)
+        self.assertEqual(named - set(webui.ACTIONS) - {"ping", "bye"}, set())
 
 
 class Starting(Temp):
