@@ -33,6 +33,7 @@ try:
         session,
         system,
         ui,
+        webui,
     )
     from . import commands as tuning
     from . import menu as screens
@@ -522,8 +523,35 @@ def admin_ready():
 
 
 def menu():
-    """Shown when palkit is started without a command, for example by double-clicking."""
+    """The simple menu of numbered choices. It is shown when the window cannot be, or when the player prefers it."""
     return screens.Menu(main, admin_ready).show()
+
+
+def start():
+    """No command, for example a double click: the window, unless the player prefers the menu or it cannot be shown."""
+    if not webui.Api.prefs()["classic_menu"]:
+        problem = webui.usable()
+        if not problem:
+            try:
+                if webui.serve():
+                    return 0
+                problem = "no browser window appeared"
+            except OSError as error:
+                problem = f"the window could not be started ({error})"
+        print(f"Showing the simple menu instead: {problem}.")
+    return menu()
+
+
+def cmd_menu(args):
+    menu()
+
+
+def cmd_window(args):
+    problem = webui.usable()
+    if problem:
+        raise ValueError(f"the window cannot be shown: {problem}. Use: palkit menu")
+    if not webui.serve():
+        raise ValueError("no browser window appeared. Use: palkit menu")
 
 
 def write_report(folder, baseline):
@@ -576,6 +604,8 @@ def build_parser():
             raise argparse.ArgumentTypeError("must be above 0")
         return value
 
+    add("window", cmd_window, "open palkit's window, which a plain start does too")
+    add("menu", cmd_menu, "the simple menu of numbered choices")
     add("info", cmd_info, "show hardware and game details")
     add("list", cmd_list, "list profiles, settings and their visual cost")
     for name, function, text in (("apply", cmd_apply, "apply a profile or one setting"),
@@ -687,7 +717,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         if args.command is None:
-            return menu()
+            return start()
         changes_settings = args.function in (cmd_apply, cmd_remove, cmd_restore, cmd_uninstall, cmd_modules, cmd_session,
                                              tuning.cmd_tune, tuning.cmd_saves,
                                              cmd_set_aside, cmd_put_back)

@@ -1,6 +1,8 @@
 """The window's server: who may talk to it, what it can be asked, and when it ends. All data is made up."""
 
+import contextlib
 import http.client
+import io
 import json
 import tempfile
 import threading
@@ -317,6 +319,48 @@ class Ending(Served):
 
         with mock.patch.object(webui, "open_window", open_window):
             self.assertTrue(webui.serve(say=lambda text: None))
+
+
+class Starting(Temp):
+    def start(self, usable="", served=True, classic=False):
+        from palkit import __main__ as cli
+        if classic:
+            profiles.USER.mkdir(exist_ok=True)
+            (profiles.USER / "ui.json").write_text('{"classic_menu": true}', encoding="utf-8")
+        out = io.StringIO()
+        with mock.patch.object(webui, "usable", return_value=usable), \
+                mock.patch.object(webui, "serve", side_effect=served if isinstance(served, Exception) else None,
+                                  return_value=served) as serve, \
+                mock.patch.object(cli, "menu", return_value=0) as menu_shown, contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main([]), 0)
+        return serve.called, menu_shown.called, out.getvalue()
+
+    def test_a_plain_start_opens_the_window(self):
+        self.assertEqual(self.start()[:2], (True, False))
+
+    def test_the_menu_is_the_way_out(self):
+        for usable, served, wanted in (("there is no screen", True, "no screen"), ("", False, "no browser window"),
+                                       ("", OSError("port"), "could not be started")):
+            tried, shown, said = self.start(usable, served)
+            self.assertEqual((tried, shown), (not usable, True))
+            self.assertIn(wanted, said)
+
+    def test_a_player_who_prefers_the_menu_gets_it(self):
+        self.assertEqual(self.start(classic=True), (False, True, ""))
+
+    def test_the_commands(self):
+        from palkit import __main__ as cli
+        errors = io.StringIO()
+        with mock.patch.object(webui, "usable", return_value="there is no screen"), contextlib.redirect_stderr(errors):
+            self.assertEqual(cli.main(["window"]), 1)
+        self.assertIn("palkit menu", errors.getvalue())
+        with mock.patch.object(cli, "menu", return_value=0) as shown:
+            self.assertEqual(cli.main(["menu"]), 0)
+        shown.assert_called_once()
+
+    def test_the_menu_can_open_the_window(self):
+        items = {item.label: item.action for item in menu.more(None).items}
+        self.assertEqual(items["Open palkit's window"], ["window"])
 
 
 if __name__ == "__main__":
