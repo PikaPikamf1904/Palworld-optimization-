@@ -2,10 +2,13 @@
 --
 -- Two threads, one Lua memory. UE4SS runs LoopAsync callbacks on its own thread and
 -- ExecuteInGameThread callbacks on the game thread, and nothing stops the two from running
--- Lua at the same moment. So they take turns:
---   async thread: reads settings.txt, writes events, asks for one game-thread turn
---   game thread:  everything that touches the game
--- While a turn is pending the async side does nothing, and it skips one more beat after it.
+-- Lua at the same moment. In 3.0.1 a turn often starts before the async callback that asked
+-- for it has returned. Three guards:
+--   1. they take turns. The async side reads settings.txt, writes events and asks for one
+--      turn; the game thread does everything that touches the game; the async side waits.
+--   2. a turn first waits until the async side has left (at most WAIT_SECONDS).
+--   3. automatic garbage collection is off in this mod's own Lua memory (not the game's).
+--      It is collected only on the async thread, while no turn is pending.
 -- No other callback is registered: no hooks, no key binds, nothing runs every frame.
 
 local core = {}
@@ -14,8 +17,10 @@ core.RUNTIME = "0.1.0"
 core.MODULES = { "profiler", "far-sources", "gc-pacing", "stream-pacing" }
 
 local POLL_MS = 500
+local WAIT_SECONDS = 0.02 -- the longest a turn waits for the async side to leave
 local SETTINGS_SECONDS = 10
 local WORLD_SECONDS = 5 -- how often to check that the world is still the same one
+local REFUSED_SECONDS = 30 -- the same, when all that is left is a module that was refused
 local SETTLE_SECONDS = 30 -- a new world must run this long before any module starts
 local COST_SECONDS = 60
 local CORE_ERRORS = 5
@@ -30,7 +35,9 @@ function core.boot(boot)
     local modules, rules, costs = {}, {}, {}
     local config, config_text = settings.parse(nil, {}), false
     local settings_at, dirty = 0, false
-    local busy, cooling, in_turn, asked_at = false, false, false, 0
+    collectgarbage("stop") -- guard 3
+    local busy, released, cooling, in_turn, asked_at = false, true, false, false, 0
+    local collect_due = false
     local started, gave_up, core_errors = false, false, 0
     local booted, next_world_check, next_cost = os.clock(), 0, os.clock() + COST_SECONDS
     local world_id, world_age, look = nil, 0, nil
@@ -230,7 +237,15 @@ function core.boot(boot)
             if m.state == "on" and now >= m.next_due then
                 local ok, problem = call(m, m.def.step)
                 local interval = m.def.interval
-                if type(interval) == "function" then interval = interval(m.ctx) end
+                if type(interval) == "function" then
+                    local fine, answer = call(m, interval)
+                    if fine and type(answer) == "number" then
+                        interval = answer
+                    else
+                        if ok then ok, problem = false, fine and "no interval" or answer end
+                        interval = 5
+                    end
+                end
                 m.next_due = now + interval
                 if not ok then
                     m.errors = m.errors + 1
@@ -244,10 +259,21 @@ function core.boot(boot)
         end
     end
 
-    -- Objects from an earlier world must never be touched again, so every module starts over.
-    local function world_gone()
+    -- Loading, or no world at all: put settings back now. A module that changed objects in
+    -- a world (holds_world) waits, because only a world in sight tells whether they still exist.
+    local function world_lost()
         for _, m in ipairs(modules) do
-            if m.state == "on" then stop(m, "the world changed") end
+            if m.state == "on" and not m.def.holds_world then stop(m, "the world is loading") end
+        end
+    end
+
+    -- Another world: the objects of the old one are gone, so none of them may be touched.
+    local function world_changed()
+        for _, m in ipairs(modules) do
+            if m.state == "on" then
+                m.ctx.gone = true
+                stop(m, "the world changed")
+            end
             if m.state == "refused" then m.state = "off" end
         end
         log.push("world", nil, { state = "changed" })
@@ -255,15 +281,16 @@ function core.boot(boot)
 
     local function watch_world()
         local began = os.clock()
-        local now_look = engine.look()
+        local seen = engine.look()
         account("core", os.clock() - began)
-        local now_id = now_look and now_look.id
-        -- A new world can sit where the old one was, but its clock starts again.
-        if world_id and (now_id ~= world_id or now_look.age < world_age - 1) then
-            look = now_look
-            world_gone()
+        look = seen
+        if not seen then
+            if world_id then world_lost() end
+            return
         end
-        world_id, world_age, look = now_id, now_look and now_look.age or 0, now_look
+        -- A new world can sit where the old one was, but its clock starts again.
+        if world_id and (seen.id ~= world_id or seen.age < world_age - 1) then world_changed() end
+        world_id, world_age = seen.id, seen.age
     end
 
     local function run_turn()
@@ -272,6 +299,7 @@ function core.boot(boot)
         delays.n, delays.sum = delays.n + 1, delays.sum + waited
         if waited > delays.max then delays.max = waited end
 
+        dirty = false
         watch_world()
         next_world_check = now + WORLD_SECONDS
         if not started and (look or now - booted > 120) then
@@ -289,15 +317,12 @@ function core.boot(boot)
             apply()
             step_modules(now)
         else
-            -- Loading. Modules that are switched off can still be stopped.
+            -- Loading. A module that was switched off can still be stopped.
             for _, m in ipairs(modules) do
-                if m.state == "on" and not config.on[m.def.id] then stop(m, "switched off in settings.txt") end
+                if m.state == "on" and not config.on[m.def.id] and (look or not m.def.holds_world) then
+                    stop(m, "switched off in settings.txt")
+                end
             end
-        end
-        if now >= next_cost then
-            next_cost = now + COST_SECONDS
-            for _, m in ipairs(modules) do report_cost(m.def.id) end
-            report_cost("core")
         end
         look = nil
     end
@@ -319,9 +344,11 @@ function core.boot(boot)
     local function turn()
         if in_turn then return end
         in_turn = true
+        local began = os.clock()
+        while not released and os.clock() - began < WAIT_SECONDS do end -- guard 2
         local ok, problem = pcall(run_turn)
         if ok then core_errors = 0 else pcall(core_error, problem) end
-        in_turn, cooling = false, true
+        in_turn, cooling, collect_due = false, true, true
         busy = false -- last: this hands the Lua memory back to the async thread
     end
 
@@ -340,36 +367,51 @@ function core.boot(boot)
         dirty = true
     end
 
+    local function report_costs(now)
+        next_cost = now + COST_SECONDS
+        for _, m in ipairs(modules) do report_cost(m.def.id) end
+        report_cost("core")
+    end
+
     -- Is there anything for the game thread to do?
     local function due(now)
         if not started then return now >= next_world_check end
-        local waiting = false
+        local waiting, refused = false, false
         for _, m in ipairs(modules) do
             local want = config.on[m.def.id]
             if m.state == "on" then
-                if now >= m.next_due or dirty then return true end
-                waiting = true
+                if dirty or now >= m.next_due then return true end
+                if m.next_due < math.huge then waiting = true end
             elseif want and m.state ~= "failed" then
                 if dirty then return true end
-                waiting = true
+                if m.state == "refused" then refused = true else waiting = true end
             end
         end
         dirty = false
-        return waiting and now >= next_world_check
+        if waiting then return now >= next_world_check end
+        return refused and now >= next_world_check - WORLD_SECONDS + REFUSED_SECONDS
     end
 
     local function poll()
-        if busy then return end
+        if busy then return end -- nothing that allocates memory may come before this line
         if cooling then
             cooling = false
             return
         end
-        log.flush()
+        -- From here on, the game thread is not running this mod's Lua.
         local now = os.clock()
-        if now - settings_at >= SETTINGS_SECONDS then read_settings(now) end
+        local reading = now - settings_at >= SETTINGS_SECONDS
+        if collect_due or reading then
+            collect_due = false
+            collectgarbage("collect")
+        end
+        if reading then read_settings(now) end
+        if now >= next_cost then report_costs(now) end
+        log.flush()
         if not gave_up and due(now) then
-            busy, asked_at = true, now
+            busy, released, asked_at = true, false, os.clock()
             if not pcall(ExecuteInGameThread, turn) then busy = false end
+            released = true -- the last thing done on this thread (guard 2)
         end
     end
 

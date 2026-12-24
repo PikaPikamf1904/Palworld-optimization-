@@ -34,10 +34,11 @@ local function object(fields)
     address = address + 16
     fields.address, fields.alive = address, true
     return setmetatable({}, { __index = function(_, key)
-        if key == "IsValid" then return function() return fields.alive end end
-        if not fields.alive then broken() end
-        if key == "GetAddress" then return function() return fields.address end end
         if key == "fields" then return fields end
+        -- Even IsValid: the mod must not ask an object from an earlier turn that may be gone.
+        if not fields.alive then broken() end
+        if key == "IsValid" then return function() return true end end
+        if key == "GetAddress" then return function() return fields.address end end
         local found = fields[key]
         if found == nil then return invalid end
         return found
@@ -85,7 +86,10 @@ local statics = object({
     GetPlayerController = function(_, _, i) return game.players[i + 1] and game.players[i + 1].controller or invalid end,
 })
 
-local instance = object({ GetWorld = function() return world or invalid end })
+local instance = object({ GetWorld = function()
+    if game.asked_at then game.started_after, game.asked_at = now - game.asked_at, nil end
+    return world or invalid
+end })
 
 -- A player: player.at = {x, y, z} in cm can be changed by the scenario.
 function game.player(x)
@@ -139,12 +143,24 @@ function FindFirstOf(class)
 end
 function FindAllOf(class)
     game.walks = game.walks + 1
-    local list = game.objects[class]
-    if not list or #list == 0 then return nil end
-    return list
+    local live = {}
+    for _, item in ipairs(game.objects[class] or {}) do
+        if item.fields.alive then live[#live + 1] = item end
+    end
+    if #live == 0 then return nil end
+    return live
 end
 function LoopAsync(_, fn) loop = fn end
-function ExecuteInGameThread(fn) queue[#queue + 1] = fn end
+-- game.overlap: the worst case of UE4SS 3.0.1, a turn that runs before the async side has left.
+function ExecuteInGameThread(fn)
+    game.asked_at = now
+    if not game.overlap then queue[#queue + 1] = fn return end
+    local plain = os.clock
+    os.clock = function() now = now + 0.001 return now end
+    game.turns = game.turns + 1
+    fn()
+    os.clock = plain
+end
 function RegisterHook() error("the runtime must not register hooks") end
 RegisterKeyBind, NotifyOnNewObject, RegisterLoadMapPreHook = RegisterHook, RegisterHook, RegisterHook
 local shared = {}
@@ -206,7 +222,7 @@ function game.result(label, value) print("RESULT " .. label .. " " .. tostring(v
 function game.on_states()
     local text = ""
     for _, source in ipairs(game.objects.WorldPartitionStreamingSourceComponent or {}) do
-        text = text .. (source:IsValid() and (source.fields.on and "1" or "0") or "x")
+        text = text .. (source.fields.alive and (source.fields.on and "1" or "0") or "x")
     end
     return text
 end

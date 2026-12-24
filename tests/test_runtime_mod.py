@@ -33,8 +33,9 @@ LUA = find_lua()
 # A module that only exists in tests: it changes a variable and then fails where it is told to.
 BOOM = """
 return {
-    id = "zz-boom", kind = "optimization", sides = { server = true }, budget = 1, interval = 1,
-    options = { where = { type = "choice", default = "step", choices = { "start", "step", "stop" } } },
+    id = "zz-boom", kind = "optimization", sides = { server = true }, budget = 1,
+    options = { where = { type = "choice", default = "step", choices = { "start", "step", "stop", "interval" } } },
+    interval = function(ctx) if ctx.opts.where == "interval" then error("boom at interval") end return 1 end,
     start = function(ctx)
         ctx.set_cvar("s.AsyncLoadingTimeLimit", 9)
         if ctx.opts.where == "start" then error("boom at start") end
@@ -157,7 +158,7 @@ print('{"runtime":' .. q(load("core").RUNTIME) .. ',"format":' .. load("settings
             'game.settings(io.open("%s", "rb"):read("a"))\n' % (MOD / "settings.example.txt").as_posix()
             + 'game.start() game.run(200) game.result("commands", #game.commands) '
             + 'game.result("turns", game.turns) game.result("walks", game.walks)')
-        self.assertEqual([e["ev"] for e in events], ["start", "stop"])
+        self.assertEqual([e["ev"] for e in events if e["ev"] != "cost"], ["start", "stop"])
         self.assertEqual(events[0]["side"], "server")
         self.assertTrue(events[0]["known_game"])
         self.assertEqual((events[0]["game_file"], events[0]["game_size"]), (SERVER_EXE, SERVER_SIZE))
@@ -167,7 +168,7 @@ print('{"runtime":' .. q(load("core").RUNTIME) .. ',"format":' .. load("settings
 
     def test_no_settings_file_means_everything_off(self):
         events, results, _ = self.play('game.start() game.run(100) game.result("commands", #game.commands)')
-        self.assertEqual([e["ev"] for e in events], ["start", "stop"])
+        self.assertEqual([e["ev"] for e in events if e["ev"] != "cost"], ["start", "stop"])
         self.assertEqual(results["commands"], "0")
 
     # -- lifecycle and live switching ------------------------------------------------
@@ -247,6 +248,34 @@ game.run(40)
         self.assertEqual(results["opened"], "0", "no file is touched while the game thread's turn is pending")
         delays = [s.get("sched_delay_ms_max", 0) for s in self.of(events, "sample", "profiler")]
         self.assertGreater(max(delays), 100000, "a stalled game thread shows as waiting time")
+
+    def test_a_turn_that_starts_early_waits_for_the_async_side(self):
+        scenario = settings("profiler=on") + """
+game.overlap = true
+game.start()
+game.run(100)
+game.result("waited", game.started_after >= 0.02)
+game.result("turns", game.turns > 5)
+game.overlap = false
+game.run(10)
+game.result("normal", game.started_after < 0.02)
+"""
+        events, results, _ = self.play(scenario)
+        self.assertEqual((results["waited"], results["turns"], results["normal"]), ("true", "true", "true"))
+        self.assertEqual(self.states(events, "profiler"), ["on"])
+
+    def test_script_memory_is_collected_only_by_the_mod_and_stays_small(self):
+        scenario = settings("profiler=on", "profiler.level=high", "stream-pacing=on", "stream-pacing.when=always") + """
+game.start()
+game.player(0)
+game.result("automatic", collectgarbage("isrunning"))
+game.run(300)
+local early = collectgarbage("count")
+game.run(3000)
+game.result("grew", collectgarbage("count") - early < 200)
+"""
+        _, results, _ = self.play(scenario, budget=120)
+        self.assertEqual((results["automatic"], results["grew"]), ("false", "true"))
 
     # -- bad input -------------------------------------------------------------------
 
@@ -381,7 +410,7 @@ print("RESULT ok")
     # -- errors and undo -------------------------------------------------------------
 
     def test_a_failing_module_is_undone_and_does_not_disturb_the_others(self):
-        for where in ("start", "step", "stop"):
+        for where in ("start", "step", "stop", "interval"):
             with self.subTest(where=where):
                 scenario = settings("zz-boom=on", "zz-boom.where=" + where, "profiler=on",
                                     "stream-pacing=on", "stream-pacing.when=always") + """
@@ -398,7 +427,8 @@ game.result("actors", game.cvars["s.LevelStreamingActorsUpdateTimeLimit"])
                 self.assertEqual(results["actors"], "3.0", "the other module keeps running")
                 self.assertEqual(self.states(events, "profiler"), ["on"])
                 self.assertGreater(len(self.of(events, "sample", "profiler")), 1)
-                expected = {"start": ["failed"], "step": ["on", "failed"], "stop": ["on", "failed"]}[where]
+                self.assertEqual(self.of(events, "module", "core"), [], "the error stays in its module")
+                expected = ["failed"] if where == "start" else ["on", "failed"]
                 self.assertEqual(self.states(events, "zz-boom"), expected)
                 why = self.of(events, "module", "zz-boom")[-1]["why"]
                 if where == "step":
@@ -442,26 +472,28 @@ game.result("removed", game.cvars["%s"])
     # -- worlds ------------------------------------------------------------------------
 
     def test_a_new_world_drops_old_objects_and_starts_over(self):
-        scenario = settings("far-sources=on", "profiler=on", "stream-pacing=on") + """
+        scenario = settings("far-sources=on", "profiler=on", "stream-pacing=on", "stream-pacing.when=always") + """
 game.start()
 for _ = 1, 3 do game.source("FarMountain", "BP_BuildObject_PalBoxV2_C") end
-game.player(0)
 game.run(60)
 game.result("first", game.on_states())
 game.travel(20)
 for _ = 1, 2 do game.source("FarMountain", "BP_BuildObject_PalBoxV2_C") end
 game.run(20)
 game.result("early", game.on_states())
+game.result("loading_actors", game.cvars["%s"])
 game.run(30)
 game.result("second", game.on_states())
 game.result("actors", game.cvars["%s"])
-""" % ACTORS
+""" % (ACTORS, ACTORS)
         events, results, _ = self.play(scenario)
         self.assertEqual((results["first"], results["early"], results["second"]), ("000", "11", "00"))
         self.assertEqual([e["state"] for e in self.of(events, "world")], ["changed"])
         self.assertEqual(self.states(events, "far-sources"), ["on", "off", "on"])
         self.assertEqual(self.states(events, "profiler"), ["on", "off", "on"])
-        self.assertEqual(results["actors"], "3.0")
+        self.assertEqual((results["loading_actors"], results["actors"]), ("5.0", "3.0"),
+                         "the game's own budget while loading")
+        self.assertNotIn("sources-restored", [e["what"] for e in self.of(events, "action")])
         self.assertNotIn("failed", [e.get("state") for e in events])
 
     # -- far-sources -----------------------------------------------------------------
@@ -513,6 +545,35 @@ game.result("sources", game.on_states())
         self.assertEqual(self.states(events, "far-sources"), ["failed", "failed"])
         self.assertIn("switching off distant-scenery sources", whys[0])
         self.assertIn("could not be switched back on", whys[1])
+
+    def test_after_the_last_scan_no_more_turns_are_asked_for(self):
+        scenario = settings("far-sources=on") + "game.start()" + self.MIXED + """
+game.run(330)
+local turns = game.turns
+game.run(600)
+game.result("more", game.turns - turns)
+game.settings("format=1\\n")
+game.run(20)
+game.result("off", game.on_states())
+"""
+        events, results, _ = self.play(scenario)
+        self.assertEqual((results["more"], results["off"]), ("0", "1111111"))
+        self.assertTrue(self.of(events, "cost", "far-sources"), "its cost is still reported")
+
+    def test_a_demolished_base_is_never_asked_again(self):
+        scenario = settings("far-sources=on") + "game.start()" + self.MIXED + """
+game.run(45)
+local list = game.objects.WorldPartitionStreamingSourceComponent
+list[1].fields.alive = false
+game.settings("format=1\\n")
+game.run(20)
+game.result("off", game.on_states())
+"""
+        events, results, _ = self.play(scenario)
+        self.assertEqual(results["off"], "x111111")
+        self.assertEqual(self.states(events, "far-sources"), ["on", "off"])
+        restored = [e["count"] for e in self.of(events, "action") if e["what"] == "sources-restored"]
+        self.assertEqual(restored, [4])
 
     def test_switched_off_while_loading_means_nothing_is_touched(self):
         scenario = settings("far-sources=on") + "game.start()" + self.MIXED + """
