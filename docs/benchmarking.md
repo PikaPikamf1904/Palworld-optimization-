@@ -1,10 +1,10 @@
 # Benchmarking
 
-Set up first: [INSTALL.md](../INSTALL.md).
+Set up first: [INSTALL.md](../INSTALL.md). To find out what slows the game, use **Diagnose my game** instead: it needs no route and no key presses.
 
 ## Quick look first (about 5 minutes)
 
-Double-click `Start-Here.cmd` and choose **Quick look**, or type `.\palkit session look --quick`. It starts the game once, records 60 seconds and changes no settings. The report says what seems to hold the PC back: the graphics chip, the processor, memory, heat or a frame limit. That tells you what to test first.
+Double-click `Start-Here.cmd` and choose **Benchmark**, then **Quick look**, or type `.\palkit session look --quick`. It starts the game once, records 60 seconds and changes no settings. The report says what seems to hold the PC back: the graphics chip, the processor, memory, heat or a frame limit. That tells you what to test first.
 
 Right after a game or driver update, play for a few minutes first. The game prepares its graphics programs then, which would spoil the recording.
 
@@ -12,7 +12,7 @@ It is one recording judged by rules of thumb. It cannot show whether a change he
 
 ## Run a benchmark
 
-Double-click `Start-Here.cmd` and choose **Benchmark a profile**, or type:
+Double-click `Start-Here.cmd` and choose **Benchmark**, then the route you want to test, or type:
 
 ```powershell
 .\palkit session travel --arms vanilla,vanilla-plus

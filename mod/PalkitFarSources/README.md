@@ -1,5 +1,7 @@
 # PalkitFarSources (experimental prototype)
 
+**Replaced by the `far-sources` module of `mod/PalkitRuntime`.** Kept only because the measurements in `docs/` used it.
+
 For a **Windows dedicated server** with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS). **Off by
 default.** Do not use it on a public or official server.
 

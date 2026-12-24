@@ -126,6 +126,14 @@ the table does not rest on the runtime's own log.
 - The profiler counted 84 streaming sources, 28 base camps and 841 work items.
 
 
+**Stability runs** (commit 19ac55b, a second copy of the same server, every module on, profiler at `high`):
+
+| Start | Length | Modules switched | Crashes |
+|---|---|---|---|
+| 1 | 300 s | all of them, off or on every 30 s, 10 times | 0 |
+| 2 | 60 s | no | 0 |
+| 3 | 60 s | no | 0 |
+
 ### What the mod itself costs
 
 **Runtime**, 2026-12-24, same server and world, no player. Processor time of the whole server in percent of
@@ -168,5 +176,5 @@ Any mod that does this can crash the same way.
 - Switching to another world (only in the fake game of the unit tests).
 - A wrong program size in the real server (only in the unit tests).
 - FPS, hitches as a player sees them, and whether anything goes missing near a base with `far-sources` on.
-- Long sessions. The longest run above is a few minutes.
+- Long sessions. The longest run above is five minutes.
 - Frame time of the render thread and time per Pal or per function: scripts cannot reach them.
