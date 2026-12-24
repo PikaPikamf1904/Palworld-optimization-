@@ -33,10 +33,11 @@ class StartTest(unittest.TestCase):
         self.assertEqual(done.stdout.split(), ["False", "False"])
 
     def test_a_window_that_cannot_load_leaves_the_menu(self):
-        out = io.StringIO()
+        out, loaded = io.StringIO(), vars(palkit).pop("webui", None)
+        if loaded:
+            self.addCleanup(setattr, palkit, "webui", loaded)
         with mock.patch.dict(sys.modules, {"palkit.webui": None}), mock.patch.object(cli, "menu", return_value=7) as menu, \
-                mock.patch.object(palkit, "webui", create=True), contextlib.redirect_stdout(out):
-            del palkit.webui
+                contextlib.redirect_stdout(out):
             self.assertEqual(cli.start(), 7)
         menu.assert_called_once()
         self.assertIn("simple menu instead", out.getvalue())
