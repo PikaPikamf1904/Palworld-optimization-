@@ -294,6 +294,10 @@ class RegressTest(unittest.TestCase):
         texts = " ".join(regress.compare([before], [after], changed=["fog"])["doubts"])
         self.assertIn("updated", texts)
         self.assertNotIn("Engine.ini changed", texts)
+        before, after = record(25, upscaling="off"), record(26, upscaling="FSR Quality")
+        for changed, said in ((["fog"], True), (["upscaling"], False)):
+            texts = " ".join(regress.compare([before], [after], changed=changed)["doubts"])
+            self.assertEqual("upscaling" in texts, said, changed)
 
     def test_nothing_and_holes(self):
         self.assertEqual(regress.compare([], [record(30)])["verdict"], "cannot-tell")

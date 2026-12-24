@@ -11,8 +11,11 @@ Nothing in this list has been done yet. Do the parts in order; each one decides 
 | 1 | Run `diagnostics\ammo\Check-PalAmmo.cmd`. Delete nothing. | A mod loader is in the game folder and nobody knows why | The report names the loader files and any mods |
 | 2 | Menu > **Diagnose my game**, 10 minutes of normal play | First real run of Diagnose; it also records the program's exact size | It starts and stops by itself, you hear the sounds, and `report.html` opens |
 | 3 | Close the game, move `dwmapi.dll` to the Desktop, test ammo and jumping in an old and a new world | Finds out whether the loader causes them. Moving it back undoes this. | A clear yes or no |
-| 4 | Diagnose at one busy base, without teleporting: FSR off, then on, twice each | The graphics chip was the limit in both earlier recordings | Compare steady play only |
-| 5 | `palkit session travel --arms vanilla,potato` (about an hour) | Only this can show that a profile helps | A report in `results` |
+| 4 | **Optimize** > goal 30 FPS > make a plan, do its first step, record again, **Compare** | First real use of AutoTune | It names the graphics chip, puts FSR first, and says "suggested", not "tested", after one recording |
+| 5 | Diagnose at one busy base, without teleporting: FSR off, then on, twice each | The graphics chip was the limit in both earlier recordings | Compare steady play only |
+| 6 | `palkit diagnose --watch recommend --fps 30` once, and once without `--watch` | The watcher must not cost frames | The same frame rate within a few percent, and a `live.json` with sensible limits |
+| 7 | `palkit saves backup`, then `palkit saves check` on it | First real saves | It says every file matches |
+| 8 | `palkit session travel --arms vanilla,manual-fsr` (about an hour) | This laptop already plays at Low, so most of a profile is left out. FSR is the lever that remains. | A report in `results` |
 
 ## Steam Machine (SteamOS)
 

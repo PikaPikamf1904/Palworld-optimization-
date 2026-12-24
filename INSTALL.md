@@ -37,14 +37,16 @@ Nothing is installed in the system, so SteamOS updates do not affect it. If you 
 
 1. Choose **Restore original settings**, or run `palkit restore`. If you installed the module mod, run `palkit modules uninstall` too.
 2. Extract the new version into a new folder.
-3. Move `results` and `save-backups` across if you want to keep them.
+3. Move `results`, `save-backups` and `my-settings` (your own profiles and AutoTune's state) across if you want to keep them.
+
+**From 0.4 to 0.5:** the profile `low-end` is now `potato`, and `experiment-textures` is now `experimental`. The old names still work in commands, and a profile that 0.4 applied can be undone by 0.5. Old recordings still open.
 
 ## Uninstall
 
 1. Close Palworld.
 2. Windows: open a terminal in the folder and run `.\palkit uninstall`. Linux: `./palkit.sh uninstall`.
 3. On Linux, clear Palworld's launch options in Steam.
-4. Move `save-backups` out if you want to keep it, then delete the folder.
+4. Move `save-backups` and `my-settings` out if you want to keep it, then delete the folder.
 
 ## What it changes outside its folder
 
@@ -54,16 +56,15 @@ Nothing is installed in the system, so SteamOS updates do not affect it. If you 
 | The same folder | `palkit-state.json` while a profile is applied, and `Engine.ini.palkit-backup` | Both go with `remove` if the file could be put back exactly. If the game rewrote it, the backup stays and `remove` says where. An older backup is never overwritten: it gets a number, such as `Engine.ini.palkit-backup-1`. |
 | The game's `Mods` folder | The folder `PalkitRuntime`, only if you install the module mod. palkit never installs the mod loader it needs (UE4SS). | `modules uninstall` or `uninstall`. Files you changed yourself stay, and palkit names them. |
 
-It never writes to saves or the game's own files, and never sends anything to the internet. `palkit server` talks only to the server address you give it, and sends that server its admin password.
+| `SaveGames` | Only `palkit saves restore`, after you confirmed it: a copy goes in, and the present saves are renamed, not deleted | Rename the folder back |
+
+It never writes to the game's own files, and never sends anything to the internet. `palkit server` talks only to the server address you give it, and sends that server its admin password.
 
 A `session` also keeps a copy of your `Engine.ini` from before the test, as `Engine.ini.before` in the results folder.
 
 ## Restore a save copy
 
-palkit never restores saves for you.
-
 1. Close Palworld and turn off Steam Cloud for it. If you play on another PC too, copy its `SaveGames` folder first: its worlds may be newer.
-2. Run `palkit backup-saves --verify` to check the copy.
-3. Rename the current `SaveGames` folder. Do not delete it yet.
-4. Copy the folder from `save-backups` there and name it `SaveGames`.
-5. Start the game and check the world, then turn Steam Cloud on. If Steam reports a conflict, the local files are the copy you just restored, and the cloud files are the ones from before. Choose local only if you are sure you want the restored copy everywhere.
+2. `palkit saves list` shows the copies. `palkit saves check NAME` checks one against the list of files made with it.
+3. `palkit saves restore NAME`. It asks you to confirm, refuses while the game runs, and checks the copy again. Your present saves are not deleted: their folder is renamed to `SaveGames.before-restore-` and the date.
+4. Start the game and check the world, then turn Steam Cloud on. If Steam reports a conflict, the local files are the copy you just restored, and the cloud files are the ones from before. Choose local only if you are sure you want the restored copy everywhere.

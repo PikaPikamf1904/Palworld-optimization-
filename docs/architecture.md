@@ -11,6 +11,9 @@ recorder ─► frames.csv, counters.csv, watch.csv, events.jsonl
            analysis ─► report.json / report.html ─► history ─► regress ─► autotune ─► profiles ─► Engine.ini
 ```
 
+Where things are kept: recordings in `results/`, copies of saves in `save-backups/`, own profiles (`profiles.json`) and
+AutoTune's state (`tuning.json`) in `my-settings/`. None of them is committed or packed for sending, except a recording.
+
 Rules for every part: standard library only, Python 3.9 or newer, no network, plain dicts and lists between
 parts, decisions in functions that touch neither the disk nor the game, `None` for "not measured" (never 0).
 
@@ -27,6 +30,7 @@ parts, decisions in functions that touch neither the disk nor the game, `None` f
 | `palkit/backup.py` | Copies of saves |
 | `palkit/pressure.py` | Memory measurements and memory pressure states |
 | `palkit/modules.py`, `mod/PalkitRuntime/` | The mod in the game ([runtime-mod.md](runtime-mod.md)) |
+| `palkit/commands.py` | The terminal commands `tune` and `saves` |
 | `palkit/diagnose.py`, `analysis.py`, `captures.py`, `recorder.py` | Record and analyse |
 | `palkit/history.py`, `crashes.py`, `facts.py`, `webreport.py` | Past sessions, crashes, inventory, report page |
 | `palkit/webui.py`, `palkit/web/`, `menu.py`, `dialogs.py`, `__main__.py` | What the user sees |
