@@ -7,8 +7,9 @@ and off, and reads what it wrote. The two sides share only the files below, so e
 A native C++ mod was not possible: the engine headers UE4SS needs are in a restricted repository.
 
 **No optimization can run on a player's game yet.** Optimizations are switched on only for a program
-file whose exact size has been tried. So far that is the Windows dedicated server alone. A player's
-program gets the profiler and nothing else until its size is known and tested. This is intended.
+file that has been tried (see "Which game programs are trusted"). So far that is the Windows dedicated
+server alone. A player's program gets the profiler and nothing else until it has been tested. This is
+intended.
 
 ## Files
 
@@ -34,10 +35,10 @@ A list under `"modules"`. Each entry:
 | `evidence` | one sentence: what was and was not tested |
 | `options` | object: option name → `{"type": "number" or "choice", "default", "min", "max", "choices", "help"}` |
 
-Also at the top level: `"runtime"` (version), `"format": 1`, and `"game_files"`: tested program file
-name → size in bytes. The runtime and palkit both refuse to turn on optimizations for any other size.
+Also at the top level: `"runtime"` (version), `"format": 1`, `"game_files"` (tested program file name →
+size in bytes) and `"game_headers"` (the same name → three numbers from the file's header).
 
-Two things an entry may also have:
+Three things an entry may also have:
 
 - An option may have `"default": null` (no default in the Lua file either). It is then **absent** unless
   `settings.txt` names it.
@@ -45,6 +46,29 @@ Two things an entry may also have:
   restarted: `ctx.opts` is replaced and the next `step` runs at once. Restarting would put its console
   variables back and set them again. A value out of range still turns the module off. A module that
   was refused is tried again when its options change, and the same refusal is written only once.
+- An option may have `"stamp_of": "<other option>"`. palkit sets it to the current time (Unix seconds)
+  whenever it sends that other option. The Lua file does not have this key.
+
+## Which game programs are trusted
+
+A program is trusted only when its **size** and three numbers from its Windows header all match:
+the link time stamp, the size in memory and the checksum. The runtime reads them in `engine.lua`,
+palkit in `modules.py`. A game update changes them, so optimizations stop by themselves until the new
+build has been tried. These numbers are no proof that a file is unchanged: a patch that keeps the
+size and leaves the header alone still matches.
+
+A refusal says which kind it is. In the events the word is `reason`; palkit uses the same words.
+
+| `reason` | Meaning |
+|---|---|
+| `version` | the right program name, but another size or header |
+| `untested` | a program that was never tried (a player's game) |
+| `file` | the program or a module file was not found |
+| `side` | the module is not made for this kind of game |
+| `start` | the module itself said no, or failed while starting |
+| `error` | the module failed while running |
+
+palkit has further words for what only it can see (`running`, `loader`, `platform`).
 
 ## settings.txt
 
@@ -69,8 +93,8 @@ and a new one starts, so there are never more than 2 MB. A last line cut short b
 
 | `ev` | Extra keys |
 |---|---|
-| `start` | `runtime`, `format`, `side`, `game_file`, `game_size`, `known_game` (true or false) |
-| `module` | `state`: `on`, `off`, `refused` or `failed`; `why` |
+| `start` | `runtime`, `format`, `side`, `game_file`, `game_size`, `game_time_stamp`, `game_image_size`, `game_checksum`, `known_game` (true or false) |
+| `module` | `state`: `on`, `off`, `refused` or `failed`; `why`; on `refused` and `failed` also `reason` |
 | `setting` | `name`, `why`: a line of settings.txt that was not used |
 | `sample` | `level`, and measured numbers. A number that is an estimate has a name ending in `_est` |
 | `action` | `what`, `count`, and optionally `why`: an optimization changed something |
@@ -86,11 +110,72 @@ A module that fails is switched off, undoes what it can, and reports `failed`. T
   appeared within two minutes.
 - A name written twice counts the first time only. The second is reported.
 - `mod` is `core` for the runtime itself, in `module` and `cost` events.
-- Some `action` events carry more keys: `total` and `scan_ms` (far-sources), `actor_ms` and
-  `priority_ms` (stream-pacing).
+- Some `action` events carry more keys: `total`, `scan_ms` and, when a base could not be read,
+  `unread` (far-sources); `actor_ms`, `priority_ms`, `reason_text` and `speed_m_s` (stream-pacing, where
+  `why` is the state); `state` (gc-pacing).
+- A line of settings.txt that was not used is reported once, not again each time the file is written.
 - A `failed` module stays off until the game restarts.
 - While a world loads, modules that only change settings put them back (`off`, then `on` again).
   `far-sources` waits, and never touches an object from a world that is gone.
+
+## How `stream-pacing` decides
+
+It looks once a second at where each player's character is. The rules are in `stream-policy.lua`,
+which calls nothing in the game. Values are the defaults (actor / priority, in ms per frame).
+
+| State | When | Budgets |
+|---|---|---|
+| `idle` | nobody there for 3 s | the game's (5 / 15) |
+| `normal` | standing, walking, running | 3 / 5 |
+| `fast` | 14 m/s or more, held for some seconds | 4 / 10; from 28 m/s: 5 / 15 |
+| `recovery` | after a jump of 150 m or more, or 20 new map areas within 5 s: 20 s, then down in steps | 5 / 15, then 4 / 10 |
+| `transition` | another world appeared: 10 s | the game's |
+| `unknown` | players there, but no position readable | the game's |
+
+- A speed is the middle value of the last 6 seconds of looks, with real time stamps. A late look, a new
+  character (mounting, respawn) or a lost position does not count as speed.
+- It rises after 1 s and falls after 5 s, one step at a time, and only below 70% of the limit that
+  raised it. So it does not flap around a limit.
+- With several players the fastest one decides.
+- The raise never goes above the values the game itself uses (5 / 15), unless you set `burst-*-ms`
+  higher.
+- **Hypothesis:** the speeds that count as fast (14 and 28 m/s) are guesses about mounts and flying.
+  Nothing here was tried with a moving player.
+
+## How `gc-pacing` decides
+
+It looks every 5 s. The rules are in `gc-policy.lua`, which calls nothing in the game.
+
+| State | When | Interval |
+|---|---|---|
+| `active` | players connected | `busy-interval` (60 s), never shorter than the game's |
+| `idle` | nobody connected, or they cannot be counted | the game's (30 s) |
+| `loading` | 20 new map areas within 6 s: for `calm-seconds` | the game's |
+| `pressure` | memory `high`, `critical`, `unknown`, or a measurement older than 120 s | the game's |
+| `recovery` | for `calm-seconds` after memory was short | the game's |
+| `transition` | another world appeared: 60 s | the game's |
+
+- Memory `elevated` gives half the raise (45 s). With no `pressure` option at all, nothing measures
+  memory and only the other rules apply.
+- A shorter interval is applied at once. A longer one waits at least 30 s after the last change.
+- If a clean-up is already overdue when the interval is shortened, the engine does it on the next
+  frame (**Static**: how the engine's timer works; not timed here).
+- Scripts cannot read the game's memory use. palkit measures it (`palkit/pressure.py`) and sends
+  `pressure`; `pressure-at` is when.
+
+The trade-off, measured on the **Linux** server with 122 Pals and no players
+(`docs/server-performance.md`, 5a): at 120 s instead of 30 s each pause was longer (+20% and +44% in
+two series of a few pauses each), while the total stopped time still fell (by 70% and 64%). That is why
+the raise is moderate and is taken back whenever memory use or a longer pause would matter.
+**Not measured:** 60 s, this module's effect on the Windows server's pauses, or any run with players.
+
+## `live-settings`
+
+palkit's tuner asks for picture settings by naming them as options (`live-settings.shadow-distance=0.6`).
+The module sets **one a second**, so a set of changes is spread out. An option that is taken away gives
+that setting its old value back, and switching the module off gives all of them back. It has no default
+for anything: without options it changes nothing. If the game does not accept one value, the whole
+module stops and everything it changed goes back.
 
 ## Console variables: who set a value matters
 
@@ -187,6 +272,21 @@ game's memory. The source of a newer UE4SS does the same.
 | The same, fixed code | no crash in 216 s, 30 flips, over 6,000 turns |
 
 Any mod that does this can crash the same way.
+
+## Base performance: what was looked at
+
+Looked for a safe way to make bases cheaper that keeps Pals working, production, saves and what other
+players see. **None was built.**
+
+- On a server with nobody connected, base workers do not spawn and work is not done the normal way, so
+  a change could not be checked against production (`docs/server-performance.md`, 1). A check needs a
+  connected player.
+- The game already spreads this work: its base manager holds
+  `BaseCampTickInvokeMaxNumInOneTick = 5` and `UpdateIntervalSquaredDistanceFromPlayer` (**Runtime**:
+  values read in the server; **Hypothesis**: what they do, from their names). Changing them would change
+  how often bases are updated, which is exactly what could not be checked.
+- `far-sources` stays as it is: it was not made more prominent, because what players see near a base
+  with it on is still unchecked.
 
 ## Not tested
 

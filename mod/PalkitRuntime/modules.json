@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "runtime": "0.1.0",
+  "runtime": "0.2.0",
   "game_files": {
     "PalServer-Win64-Shipping-Cmd.exe": 148882944,
     "PalServer-Win64-Shipping.exe": 148886016
