@@ -225,6 +225,39 @@ class FlowTest(Kit):
                         cost = tuner.allowed_cost(priority, floor)
                         self.assertTrue(all(s["cost"] <= cost for s in plan["steps"]), (limit, target, priority, floor))
 
+    def test_every_way_a_plan_can_be_damaged_is_explained(self):
+        for fps in (25, 25.4, 24.8, 25.2):
+            self.record(fps)
+        autotune.apply_plan(autotune.propose(30)["id"])
+        path = profiles.USER / "tuning.json"
+        good = json.loads(path.read_text())
+        steps, records = good["plan"]["steps"], good["plan"]["baseline"]
+        broken = [{**good["plan"], key: value} for key, value in (
+            ("priority", None), ("target_fps", None), ("target_fps", True), ("target_fps", 1e9), ("applied_at", 5),
+            ("evaluation", "x"), ("limit", 1.5), ("steps", [None]), ("steps", [{**steps[0], "cost": "1"}]),
+            ("steps", [{**steps[-1], "value": "0; quit"}]), ("baseline", [{**records[0], "metrics": {"p95_ms": "9"}}]))]
+        broken += [{k: v for k, v in good["plan"].items() if k != gone} for gone in autotune.PLAN]
+        for plan in broken:
+            path.write_text(json.dumps({**good, "plan": plan}))
+            for call in (autotune.overview, autotune.evaluate, autotune.keep, autotune.undo):
+                try:
+                    call()
+                except autotune.TuneError as error:
+                    self.assertIn("is damaged", str(error))
+                else:
+                    self.assertIs(call, autotune.overview)  # It shows the rest and names the problem.
+
+    def test_a_value_outside_the_limits_is_never_written(self):
+        self.record(25)
+        plan = autotune.propose(30)
+        path = profiles.USER / "tuning.json"
+        data = json.loads(path.read_text())
+        next(s for s in data["plan"]["steps"] if s["kind"] == "setting")["value"] = 999999
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(profiles.ProfileError, "between"):
+            autotune.apply_plan(plan["id"])
+        self.assertEqual(self.ini(), OWN)
+
     def test_damaged_state_is_explained_and_does_not_block_restore(self):
         autotune.apply_profile("vanilla-plus")
         for text in ("", "[]", "{}", '{"format": 1, "choice": null, "past": [], "plan": {"state": 5}}'):

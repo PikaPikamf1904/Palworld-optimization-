@@ -28,6 +28,27 @@ def _file():
     return profiles.USER / "tuning.json"
 
 
+NUMBER, TEXT, SOME = (int, float), (str,), (str, type(None))
+PLAN = {"id": TEXT, "state": TEXT, "steps": (list,), "baseline": (list,), "before": (dict,), "game": (dict,),
+        "target_fps": NUMBER, "priority": TEXT, "limit": SOME, "applied_at": SOME, "sha": TEXT, "explain": (list,),
+        "doubts": (list,)}
+STEP = {"kind": TEXT, "id": TEXT, "title": TEXT, "cost": NUMBER}
+
+
+def _has(data, shape):
+    return isinstance(data, dict) and all(
+        key in data and isinstance(data[key], kinds) and not isinstance(data[key], bool) for key, kinds in shape.items())
+
+
+def _whole(plan):
+    """Has a plan read from the disk everything that the code here relies on?"""
+    return _has(plan, PLAN) and tuner.LOWEST <= plan["target_fps"] <= tuner.HIGHEST \
+        and isinstance(plan.get("evaluation"), (dict, type(None))) \
+        and all(_has(s, STEP) and (s["kind"] != "setting" or _has(s, {"cvar": TEXT, "value": NUMBER})) for s in plan["steps"]) \
+        and all(_has(r, {"metrics": (dict,)}) and _has(r["metrics"], {"median_fps": NUMBER, "p95_ms": NUMBER})
+                for r in plan["baseline"])
+
+
 def _load():
     empty = {"format": FORMAT, "choice": None, "plan": None, "past": []}
     path = _file()
@@ -35,11 +56,8 @@ def _load():
         return empty
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        plan = data["plan"]
-        good = data["format"] == FORMAT and isinstance(data["past"], list) and isinstance(data["choice"], (dict, type(None)))
-        if plan is not None:
-            good = good and isinstance(plan["steps"], list) and isinstance(plan["baseline"], list) \
-                and isinstance(plan["state"], str) and isinstance(plan["before"], dict) and isinstance(plan["game"], dict)
+        good = data["format"] == FORMAT and isinstance(data["past"], list) and isinstance(data["choice"], (dict, type(None))) \
+            and (data["plan"] is None or _whole(data["plan"]))
         if not good:
             raise ValueError("format")
         return data
@@ -341,7 +359,8 @@ def apply_plan(plan_id):
         raise TuneError("The game's settings changed since the plan was made. Ask for a new plan")
     config = profiles.load_config()
     by_id = {item["id"]: item for item in config["settings"]}
-    items = [{**by_id[s["id"]], "value": s["value"]} for s in plan["steps"] if s["kind"] == "setting" and s["id"] in by_id]
+    items = [{**by_id[s["id"]], "value": profiles._in_range(by_id[s["id"]], s["value"])}
+             for s in plan["steps"] if s["kind"] == "setting" and s["id"] in by_id]
     ini = _ini()
     plan["before"] = _applied()
     plan["state"], plan["applied_at"] = "applied", _time()
