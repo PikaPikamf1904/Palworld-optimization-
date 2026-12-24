@@ -185,7 +185,7 @@ def limits(group):
     kind = main_limit(gpu, caps[0] if caps else None)
     if kind == "graphics":
         found.append(f"The graphics chip: it is busy {gpu:.0f}% of the time. Test a lower resolution, upscaling, "
-                     "or the low-end profile first.")
+                     "or the potato profile first.")
         if caps:
             found.append(f"Frames came at an even {caps[0]} FPS. If V-Sync or a frame limit is on, turn it off and look again.")
     elif kind == "cap":
