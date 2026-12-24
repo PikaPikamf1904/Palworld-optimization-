@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import palkit
 
-CONTENT = ("LICENSE", "config", "diagnostics", "docs", "mod/PalkitProbe", "palkit", "README.md", "INSTALL.md", "THIRD_PARTY.md")
+CONTENT = ("LICENSE", "config", "diagnostics", "docs", "mod/PalkitProbe", "mod/PalkitRuntime", "palkit", "README.md",
+           "INSTALL.md", "THIRD_PARTY.md")
 # Notes for people who work on the kit. They stay in the repository.
 DEVELOPER = ("docs/linux-capture-evidence.md", "docs/native-research.md")
 SCRIPTS = {"windows": ("Start-Here.cmd", "palkit.cmd"), "linux": ("palkit.sh",)}
@@ -58,6 +59,7 @@ def fetch(url, sha256, cache):
 
 def committed(names):
     """Files of the last commit, with the line endings .gitattributes asks for."""
+    names = [name for name in names if git("ls-tree", "--name-only", "HEAD", "--", name).strip()]  # git refuses others
     with tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", "HEAD", *names))) as archive:
         return {member.name: archive.extractfile(member).read() for member in archive if member.isfile()}
 
@@ -80,7 +82,13 @@ def windows_extras(cache):
     return files
 
 
-def manifest(system, commit):
+def modules_listed(files):
+    """What the manifest says about the runtime modules in the package."""
+    data = json.loads(files.get("mod/PalkitRuntime/modules.json", b'{"modules": []}'))
+    return [{key: module[key] for key in ("id", "kind", "sides", "experimental")} for module in data["modules"]]
+
+
+def manifest(system, commit, files):
     settings = json.loads((ROOT / "config" / "settings.json").read_text(encoding="utf-8"))
     bundled = {"Python": re.search(r"\d+\.\d+\.\d+", PYTHON[0])[0],
                "PresentMon": re.search(r"\d+\.\d+\.\d+", PRESENTMON[0])[0]} if system == "windows" else {}
@@ -91,6 +99,7 @@ def manifest(system, commit):
         "profiles": {name: len(profile["settings"]) for name, profile in settings["profiles"].items()},
         "requires": {"windows": "Windows 10 or 11, 64-bit", "linux": "Python 3.9 or newer and MangoHud"}[system],
         "bundled": bundled, "status": "test package, not released",
+        "modules": modules_listed(files), "modules_on_after_install": [],
     }
 
 
@@ -113,6 +122,21 @@ def write_tar(target, files, stamp):
     target.write_bytes(gzip.compress(raw.getvalue(), mtime=stamp))
 
 
+def package(system, commit, cache):
+    """{name: bytes} of one package."""
+    files = committed([*CONTENT, *SCRIPTS[system]])
+    for name in list(files):
+        # enabled.txt would make UE4SS load the mod as soon as the folder is copied into the game.
+        if name in DEVELOPER or name.startswith("mod/PalkitRuntime/") and name.endswith("/enabled.txt"):
+            del files[name]
+    if system == "windows":
+        files |= windows_extras(cache)
+    files["manifest.json"] = (json.dumps(manifest(system, commit, files), indent=2) + "\n").encode()
+    files["SHA256SUMS"] = "".join(
+        f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n" for name in sorted(files)).encode()
+    return files
+
+
 def build(cache, output):
     if git("status", "--porcelain", "--untracked-files=no").strip():
         raise SystemExit("commit your changes first; packages are built from the last commit")
@@ -120,16 +144,8 @@ def build(cache, output):
     stamp = int(git("log", "-1", "--format=%ct"))
     output.mkdir(parents=True, exist_ok=True)
     made = []
-    for system, scripts in SCRIPTS.items():
-        files = committed([*CONTENT, *scripts])
-        for name in DEVELOPER:
-            del files[name]
-        if system == "windows":
-            files |= windows_extras(cache)
-        files["manifest.json"] = (json.dumps(manifest(system, commit), indent=2) + "\n").encode()
-        files["SHA256SUMS"] = "".join(
-            f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n" for name in sorted(files)).encode()
-        files = {f"palkit-{palkit.__version__}/{name}": data for name, data in files.items()}
+    for system in SCRIPTS:
+        files = {f"palkit-{palkit.__version__}/{name}": data for name, data in package(system, commit, cache).items()}
         target = output / f"palkit-{palkit.__version__}-{system}.{'zip' if system == 'windows' else 'tar.gz'}"
         (write_zip if system == "windows" else write_tar)(target, files, stamp)
         made.append(target)
