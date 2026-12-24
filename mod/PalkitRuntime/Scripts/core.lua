@@ -199,12 +199,18 @@ function core.boot(boot)
         end
     end
 
+    -- Said once: a module with live options is tried again whenever an option changes.
+    local function refuse(m, why)
+        m.state = "refused"
+        if m.refused_why ~= why then module_event(m.def.id, "refused", why) end
+        m.refused_why = why
+    end
+
     local function start(m)
         m.signature = settings.signature(config.options[m.def.id])
         local why = refusal(m.def)
         if why then
-            m.state = "refused"
-            module_event(m.def.id, "refused", why)
+            refuse(m, why)
             return
         end
         m.originals, m.order, m.errors = {}, {}, 0
@@ -214,10 +220,9 @@ function core.boot(boot)
             fail(m, "start: " .. result)
         elseif result == false then
             undo(m)
-            m.state = "refused"
-            module_event(m.def.id, "refused", reason)
+            refuse(m, reason)
         else
-            m.state, m.next_due = "on", os.clock()
+            m.state, m.next_due, m.refused_why = "on", os.clock(), nil
             module_event(m.def.id, "on", "started")
         end
     end
@@ -228,11 +233,15 @@ function core.boot(boot)
             local id = m.def.id
             local want = config.on[id] == true
             local changed = want and m.signature ~= settings.signature(config.options[id])
-            if m.state == "on" and (not want or changed) then
+            if m.state == "on" and changed and m.def.live_options then
+                -- Not restarted: the next step sees the new values.
+                m.signature, m.ctx.opts, m.next_due = settings.signature(config.options[id]), config.options[id], 0
+            elseif m.state == "on" and (not want or changed) then
                 stop(m, want and "options changed" or "switched off in settings.txt")
             elseif m.state == "refused" and (not want or changed) then
                 m.state = "off"
             end
+            if not want then m.refused_why = nil end
             if want and m.state == "off" then start(m) end
         end
     end
