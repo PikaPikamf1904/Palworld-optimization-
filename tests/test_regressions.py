@@ -129,6 +129,11 @@ class VerdictTest(unittest.TestCase):
             self.assertIn("no verdict", found["doubts"][0])
         self.assertEqual(regress.compare([made(30)] * 4, [made(45)] * 4, ["bloom"])["verdict"], "better")
 
+    def test_a_crash_in_another_situation_is_no_reason_to_undo(self):
+        crash = {**made(30, scenario="field"), "ended": "crash"}
+        self.assertEqual(regress.compare([made(30)], [crash])["advice"], "repeat")
+        self.assertEqual(regress.compare([made(30)], [{**crash, "scenario": ""}])["advice"], "undo")
+
     def test_the_answer_is_only_as_sure_as_its_numbers(self):
         before = [made(30, low_1pct_fps=None) for _ in range(4)] + [made(30) for _ in range(2)]
         after = [made(30, low_1pct_fps=None) for _ in range(4)] + [made(30, low_1pct_fps=30) for _ in range(2)]

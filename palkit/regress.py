@@ -120,7 +120,7 @@ def compare(before, after, changed=()):
         doubts.append(f"There are {len(before)} recordings from before and {len(after)} from after. A tested answer needs "
                       f"{stats.MIN_RUNS} of each, played in the same way.")
     doubts.append("palkit cannot see whether you played the same place in the same way.")
-    if verdict == "worse" or more > 0:
+    if verdict == "worse" or (more > 0 and not apart):
         advice = "undo"
     elif verdict == "better":
         advice = "keep"

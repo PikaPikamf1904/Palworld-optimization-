@@ -102,6 +102,15 @@ class Served(Temp):
         status, _, body = self.request("POST", f"/api/{name}", json.dumps(args or {}), **headers)
         return status, json.loads(body)
 
+    def test_restore_says_what_became_of_the_modules(self):
+        for turned, said in ((["far-sources"], "off now"), ([], ""), (OSError("no access"), "could not be turned off: no access")):
+            with mock.patch.object(webui.modules, "target", return_value={}), \
+                    mock.patch.object(webui.modules, "turn_off", side_effect=[turned]):
+                answer = self.post("restore", {"confirmed": True})[1]
+            self.assertTrue(answer["ok"])
+            self.assertIn(said, answer["data"]["modules"])
+            self.assertEqual(bool(said), bool(answer["data"]["modules"]))
+
 
 class Door(Served):
     def test_the_address_works_once_and_then_the_cookie(self):

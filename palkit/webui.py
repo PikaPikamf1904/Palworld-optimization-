@@ -227,14 +227,20 @@ class Api:
     def restore(self, args):
         _confirmed(args)
         found = self.tuning().restore()
-        return {**found, "modules": _try(self._modules_off, "")}
+        return {**found, "modules": self._modules_off()}
 
-    def _modules_off(self):
-        where = modules.target()
-        if not modules.state(where, modules.catalog())["installed"]:
-            return ""
-        modules.turn_off(where)
-        return "Every module of the mod is off now."
+    @staticmethod
+    def _modules_off():
+        """What happened to the runtime mod's modules, as a sentence. The settings are already restored by now."""
+        try:
+            where = modules.target()
+        except (OSError, RuntimeError):
+            return ""  # The game's own folder was not found, so there is no mod to look at.
+        try:
+            turned = modules.turn_off(where)
+        except (OSError, RuntimeError, ValueError) as error:
+            return "The mod's modules could not be turned off: " + (str(error) or type(error).__name__)
+        return "The mod's modules are off now." if turned else ""
 
     def save_custom(self, args):
         values = args.get("values")

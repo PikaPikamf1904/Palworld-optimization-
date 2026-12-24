@@ -210,7 +210,8 @@
         confirmThen("Restore original settings?", ["palkit takes out everything it wrote into Engine.ini and turns its " +
           "modules off. What you chose in the game's own menu stays."], "Restore",
           function () { run("restore", { confirmed: true }, function (r) {
-            say(r.kept.length ? "Restored, except values you changed by hand: " + r.kept.join(", ") : "Restored.");
+            say((r.kept.length ? "Restored, except values you changed by hand: " + r.kept.join(", ") + "." : "Restored.") +
+              (r.modules ? " " + r.modules : ""));
           }); });
       }, { class: "danger" })) : null));
 
