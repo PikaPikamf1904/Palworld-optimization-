@@ -253,6 +253,9 @@ def cmd_uninstall(args):
         print("Removed palkit's mod files from the game." if not kept else
               f"Removed palkit's mod files. These stayed in {where['folder']}, because palkit did not write them "
               f"or they changed since: {', '.join(kept)}")
+    game = where["game"] if where and "game" in where else facts.game_dir()
+    for record in facts.set_aside_list(Path(game)) if game else []:
+        print(f"Still set aside: {record['title']}. To put it back: palkit put-back {record['record']}")
     recorder.MANGOHUD_CONF.unlink(missing_ok=True)
     if not system.IS_WINDOWS:
         print("In Steam, clear Palworld's launch options.")
@@ -400,6 +403,7 @@ def cmd_troubleshoot(args):
         print(f"\nMod loader: {inventory['loader']}")
         for item in inventory["loader_files"]:
             print(f"  {item['name']}  changed {item['changed']}  version {item['version'] or 'unknown'}")
+        print("\nHow far each one gets:\n" + facts.states_text(facts.states(game)))
         others = facts.other_mods(inventory)
         print(f"Other mods: {', '.join(others) if others else 'none found'}")
         log = inventory["ue4ss_log"]
@@ -421,6 +425,72 @@ def cmd_troubleshoot(args):
         print(f"Diagnosis {folder.name}: {text}")
     print("\nIf something is wrong after using palkit: palkit restore undoes its settings and turns its modules off. "
           "Steam's 'Verify integrity of game files' repairs game files.")
+
+
+def game_folder(args):
+    game = Path(args.game) if args.game else facts.game_dir()
+    if game is None or not game.is_dir():
+        raise ValueError("Palworld was not found. Give its folder with --game")
+    return game
+
+
+def cmd_mods(args):
+    print(facts.states_text(facts.states(game_folder(args))))
+
+
+def cmd_set_aside(args):
+    game = game_folder(args)
+    offered = facts.can_set_aside(game)
+    if not args.name:
+        for item in offered:
+            print(f"  {item['id']}\n    {item['title']}: {item['what']}\n    Files: {', '.join(item['paths'])}")
+        print("Name one: palkit set-aside NAME. Nothing is deleted; palkit put-back undoes it." if offered else
+              "There is no third-party loader or mod that could be set aside.")
+        for record in facts.set_aside_list(game):
+            print(f"Set aside now: {record['title']} (palkit put-back {record['record']})")
+        return
+    chosen = next((item for item in offered if item["id"] == args.name), None)
+    if chosen is None:
+        raise ValueError(f"there is nothing called '{args.name}'. Run: palkit set-aside")
+    if not args.yes:
+        print(f"{chosen['title']}: these would be moved to the folder '{facts.ASIDE}' inside the game:\n  " +
+              "\n  ".join(chosen["paths"]))
+        if not (sys.stdin and sys.stdin.isatty()) or input("Type yes to move them: ").strip().lower() != "yes":
+            raise ValueError("not confirmed, so nothing was moved")
+    record = facts.set_aside(game, args.name)
+    print(f"Moved {len(record['moved'])} item(s). Nothing was deleted. To undo: palkit put-back {record['record']}")
+
+
+def cmd_put_back(args):
+    game = game_folder(args)
+    waiting = facts.set_aside_list(game)
+    names = [args.record] if args.record else [record["record"] for record in waiting]
+    if not names:
+        print("Nothing is set aside.")
+    for name in names:
+        left = facts.put_back(game, name)
+        print(f"Put back: {name}." if not left else f"Not everything of {name} went back:\n  " + "\n  ".join(left))
+
+
+def cmd_problem(args):
+    game = Path(args.game) if args.game else facts.game_dir()
+    print("Infinite ammo and not being able to jump: this collects evidence and says which test to do next.\n"
+          "It changes nothing. The cause is not known yet.\n")
+    evidence = checks.collect_problem(game, system.config_dir())
+    answers = dict(pair.partition("=")[::2] for pair in args.answer)
+    interactive = not args.answer and sys.stdin and sys.stdin.isatty()
+    for name, title, steps, choices in checks.TESTS if interactive else ():
+        keys = [key for key in choices if key]
+        print(f"\n{title}\n  {steps}")
+        for number, key in enumerate(keys, 1):
+            print(f"  {number}. {choices[key]}")
+        choice = input("Number, or Enter if you have not tried this: ").strip()
+        if choice.isdecimal() and 0 < int(choice) <= len(keys):
+            answers[name] = keys[int(choice) - 1]
+    folder = checks.save_problem(answers, evidence, recorder.RESULTS)
+    print("\n" + (folder / "evidence.md").read_text(encoding="utf-8", errors="replace"))
+    target = bundle.create(recorder.ROOT / f"palkit-bundle-{folder.name}.zip", only=folder)
+    print(f"Saved {folder}\nTo send it to someone, send this one file: {target}")
 
 
 def cmd_crashes(args):
@@ -549,6 +619,18 @@ def build_parser():
     add("results", cmd_results, "list earlier diagnoses, or open one").add_argument("--open", metavar="NAME")
     add("crashes", cmd_crashes, "read crash reports and logs, group repeats and say what to try").add_argument(
         "--game", help="Palworld's folder, if it is not found automatically")
+    add("mods", cmd_mods, "show every mod loader and mod, and how far each gets").add_argument("--game")
+    aside = add("set-aside", cmd_set_aside, "move a mod loader or mod out of the way, without deleting it")
+    aside.add_argument("name", nargs="?")
+    aside.add_argument("--yes", action="store_true", help="do not ask before moving")
+    aside.add_argument("--game")
+    back = add("put-back", cmd_put_back, "undo set-aside")
+    back.add_argument("record", nargs="?", help="what to put back (everything without it)")
+    back.add_argument("--game")
+    problem = add("problem", cmd_problem, "collect evidence on infinite ammo and not being able to jump")
+    problem.add_argument("--answer", action="append", default=[], metavar="TEST=CHOICE",
+                         help="a test you did, instead of being asked")
+    problem.add_argument("--game")
     add("troubleshoot", cmd_troubleshoot, "show mods, crashes and what to try").add_argument("--ini")
     saves = add("backup-saves", cmd_backup, "copy your saves and verify the copy")
     saves.add_argument("--to", help="folder for the copies")
@@ -585,7 +667,8 @@ def main(argv=None):
         if args.command is None:
             return menu()
         changes_settings = args.function in (cmd_apply, cmd_remove, cmd_restore, cmd_uninstall, cmd_modules, cmd_session,
-                                             tuning.cmd_tune, tuning.cmd_saves)
+                                             tuning.cmd_tune, tuning.cmd_saves,
+                                             cmd_set_aside, cmd_put_back)
         with system.only_one() if changes_settings else contextlib.nullcontext():
             args.function(args)
     except (KeyboardInterrupt, EOFError):

@@ -12,7 +12,7 @@ import statistics
 import time
 from pathlib import Path
 
-from . import analysis, captures, modules, profiles, recorder, stats, tuner
+from . import analysis, captures, modules, profiles, recorder, stats, system, tuner
 
 MODES = {"observe": "Only watch and note what the limit is.",
          "recommend": "Watch, and say what would help from the next start on.",
@@ -166,19 +166,25 @@ class ModApplier:
         if where is None:
             return "the game or the runtime mod was not found."
         try:
+            data = modules.catalog()
+            module = next((m for m in data["modules"] if m["id"] == MODULE), None)
+            if module is None:
+                return "this copy of palkit has no module for it."
+            blockers = [text for _, text in modules.module_problems(where, data, module)]
             on = modules.read_settings(where["folder"]).get(MODULE) == "on" if where["folder"] else False
-            blockers = modules.lasting_blockers(where, modules.catalog(), MODULE)
         except (OSError, RuntimeError, ValueError, KeyError) as error:
             return f"the runtime mod could not be checked ({type(error).__name__})."
         return " ".join(blockers) or ("" if on else "the module live-settings is not turned on.")
 
     def set(self, values):
         self.used |= set(values)
-        modules.set_options(self.where, MODULE, dict(values))
+        with system.only_one():
+            modules.set_options(self.where, MODULE, dict(values))
 
     def close(self):
         if self.used:  # Without its options the module puts the game's own values back.
-            modules.set_options(self.where, MODULE, dict.fromkeys(self.used))
+            with system.only_one():
+                modules.set_options(self.where, MODULE, dict.fromkeys(self.used))
 
 
 class Live:

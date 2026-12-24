@@ -695,6 +695,7 @@ def _mod_findings(view):
         evidence.append(f"palkit's runtime modules failed: {', '.join(runtime['failed'])}.")
     if not evidence:
         return []
+    evidence += [str(text)[:200] for text in _list(_dict(view["facts"].get("mod_states")).get("problems"))[:4]]
     ours_only = loader == "ue4ss" and not others and not in_stack and set(loaded) <= {"PalkitRuntime"} and \
         "PalkitRuntime" in loaded
     if ours_only and not runtime["failed"]:
