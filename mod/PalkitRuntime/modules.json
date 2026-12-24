@@ -17,14 +17,20 @@
       "kind": "profiler",
       "sides": ["client", "listen", "server"],
       "experimental": true,
-      "risk": "At level high, each object count stops the game thread for about 0.1 s on a large world, every 30 s.",
+      "risk": "With counts on at level high, each count stops the game thread for about 0.05 to 0.07 s on a large world, every 30 s.",
       "evidence": "Ran at all three levels in the simulated game; at level high in the Windows v1.1.1 dedicated server under Wine with no players. Never run on a player's game.",
       "options": {
         "level": {
           "type": "choice",
           "default": "low",
           "choices": ["low", "normal", "high"],
-          "help": "low: a few numbers every 30 s. normal: more, every 10 s. high: every 5 s, plus one object count every 30 s."
+          "help": "low: a few numbers every 30 s. normal: more, every 10 s. high: every 5 s."
+        },
+        "counts": {
+          "type": "choice",
+          "default": "off",
+          "choices": ["off", "on"],
+          "help": "on: at level high, also count one kind of object every 30 s. Each count is a short stop of the game."
         }
       }
     },
@@ -51,26 +57,30 @@
       "options": {
         "busy-interval": {"type": "number", "default": 60, "min": 30, "max": 120, "help": "Seconds between clean-ups while players are connected. The game uses 30."},
         "calm-seconds": {"type": "number", "default": 120, "min": 30, "max": 600, "help": "After many map areas load at once, use the game's interval for this long."},
-        "load-levels": {"type": "number", "default": 20, "min": 5, "max": 1000, "help": "How many new map areas within 5 s count as many."},
+        "load-levels": {"type": "number", "default": 20, "min": 5, "max": 1000, "help": "How many new map areas within 6 s count as many."},
+        "pressure": {"type": "choice", "default": null, "choices": ["normal", "elevated", "high", "critical", "unknown"], "help": "How short memory is. palkit sets this; leave it out otherwise. elevated: half the raise. Anything worse, unknown or old: the game's interval."},
+        "pressure-at": {"type": "number", "default": null, "min": 0, "max": 100000000000, "stamp_of": "pressure", "help": "When pressure was measured (Unix seconds). Set together with pressure; older than 120 s counts as unknown."},
         "when": {"type": "choice", "default": "players", "choices": ["players", "always"], "help": "players: only while somebody is connected. always: also in an empty world (for testing)."}
       }
     },
     {
       "id": "stream-pacing",
       "title": "Smoother map loading",
-      "description": "Gives map loading less time per frame in normal play, and the usual time for a short while after a teleport or fast travel.",
+      "description": "Gives map loading less time per frame in normal play, more while somebody travels fast, and the usual time for a short while after a teleport or fast travel.",
       "kind": "optimization",
       "sides": ["client", "listen", "server"],
       "experimental": true,
       "risk": "Nearby objects may appear later, and fast flight could outrun loading.",
-      "evidence": "Set and restored the two settings in the Windows v1.1.1 server under Wine with no players. No effect on a player's game measured; teleport detection never tried with a real player.",
+      "evidence": "Set and restored the two settings in the Windows v1.1.1 server under Wine with no players. The speed and teleport decisions were tried only with made-up movement. No effect on a player's game measured.",
       "options": {
         "actor-ms": {"type": "number", "default": 3, "min": 1, "max": 15, "help": "Milliseconds a frame for adding map objects in normal play. The game uses 5."},
         "priority-ms": {"type": "number", "default": 5, "min": 1, "max": 40, "help": "Extra milliseconds a frame for urgent loading in normal play. The game uses 15."},
-        "burst-actor-ms": {"type": "number", "default": 5, "min": 1, "max": 20, "help": "The same as actor-ms, just after a teleport."},
-        "burst-priority-ms": {"type": "number", "default": 15, "min": 1, "max": 60, "help": "The same as priority-ms, just after a teleport."},
+        "burst-actor-ms": {"type": "number", "default": 5, "min": 1, "max": 20, "help": "The most actor-ms is raised to: after a teleport, or at twice the fast speed."},
+        "burst-priority-ms": {"type": "number", "default": 15, "min": 1, "max": 60, "help": "The most priority-ms is raised to: after a teleport, or at twice the fast speed."},
         "jump-meters": {"type": "number", "default": 150, "min": 30, "max": 5000, "help": "A move this far within a second counts as a teleport."},
-        "burst-seconds": {"type": "number", "default": 20, "min": 5, "max": 120, "help": "How long the larger values are used after a teleport."},
+        "burst-seconds": {"type": "number", "default": 20, "min": 5, "max": 120, "help": "How long the larger values are used after a teleport or many map areas at once."},
+        "fast-speed": {"type": "number", "default": 14, "min": 5, "max": 100, "help": "Metres a second, held for a few seconds, that count as fast travel (half the raise; twice this: all of it). A guess about the game."},
+        "load-levels": {"type": "number", "default": 20, "min": 5, "max": 1000, "help": "How many new map areas within 5 s count as many."},
         "when": {"type": "choice", "default": "players", "choices": ["players", "always"], "help": "players: only while somebody is there. always: also in an empty world (for testing)."}
       }
     }
