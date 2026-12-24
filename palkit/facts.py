@@ -380,7 +380,34 @@ def pc_check(folder):
     return data if isinstance(data, dict) and isinstance(data.get("facts"), dict) else None
 
 
-def collect(folder=None, info=None):
+def applied_settings(folder):
+    """Which palkit settings are on record in Engine.ini, and the profile they make up if it is exactly one."""
+    if folder is None:
+        return None
+    from . import profiles
+    found = sorted(profiles.status(folder / "Engine.ini"))
+    if not found:
+        return {"profile": "", "settings": []}
+    config = profiles.load_config()
+    name = next((name for name in config["profiles"]
+                 if sorted(item["cvar"] for item in profiles.resolve(config, name)) == found), "")
+    return {"profile": name or f"own choice of {len(found)} settings", "settings": found}
+
+
+def modules_on(game):
+    """{module id: its options} of the runtime modules that are switched on."""
+    if game is None:
+        return None
+    from . import modules
+    data = modules.catalog()
+    try:
+        state = modules.state(modules.target(game), data)
+    except modules.ModuleError:
+        return {}
+    return {name: found["options"] for name, found in state["modules"].items() if found["on"]}
+
+
+def collect(folder=None, info=None, pc=True):
     """Every fact for one diagnosis. A part that cannot be read is listed under "not_read", never fatal."""
     result = {"collected": datetime.datetime.now().isoformat(timespec="seconds"), "not_read": []}
 
@@ -399,10 +426,13 @@ def collect(folder=None, info=None):
     part("game_program", lambda: game_program(game))
     part("inventory", lambda: inventory(game))
     part("other_mods", lambda: other_mods(result["inventory"]))
+    part("applied", lambda: applied_settings(settings))
+    part("modules", lambda: modules_on(game))
     part("launch_options", launch_options)
+    part("other_account", system.other_account)
     part("config_changes", lambda: config_changes(settings))
     part("crashes", lambda: crashes(settings))
     part("game_drive_free_gb", lambda: round(shutil.disk_usage(game).free / 1024 ** 3, 1) if game else None)
-    if folder:
+    if folder and pc:
         part("pc_check", lambda: pc_check(folder))
     return result

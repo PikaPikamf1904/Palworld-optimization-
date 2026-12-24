@@ -1,9 +1,12 @@
 """The one-button workflow and the menu. The game, the clock and the capture tools are stand-ins."""
 
 import contextlib
+import errno
 import io
 import json
+import shutil
 import tempfile
+import types
 import unittest
 import zipfile
 from pathlib import Path
@@ -127,7 +130,7 @@ class Monitor(Temp):
 class Run(Temp):
     """diagnose.run with the Linux capture replaced."""
 
-    def run_it(self, sample, minutes=1, observer=None):
+    def run_it(self, sample, minutes=1, observer=None, during=None, **options):
         clock, made = Clock(), []
 
         class Fake(Capture):
@@ -149,7 +152,7 @@ class Run(Temp):
                 mock.patch.object(system, "memory_available", return_value=None), \
                 mock.patch.object(facts, "collect", return_value={"collected": "now"}), \
                 mock.patch.object(facts, "game_dir", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out:
-            folder, result = diagnose.run(minutes=minutes, show=False, observer=observer)
+            folder, result = diagnose.run(minutes=minutes, show=False, observer=observer, **options)
         return folder, result, made[0], out.getvalue()
 
     def test_from_start_to_zip(self):
@@ -213,6 +216,60 @@ class Run(Temp):
                     self.assertEqual(watcher.calls, calls)
                 self.assertEqual(watcher.calls.count("close"), 1)
 
+    def test_the_window_can_stop_a_recording(self):
+        def sample(t):
+            if t > 40:
+                diagnose.request_stop(analysis.recordings()[0])
+            return 1, 2000 * MB + int(t) * 3 * MB
+
+        folder, result, capture, _ = self.run_it(sample, minutes=5, ticket="abc123", mode="quick")
+        status = json.loads((folder / "status.json").read_text())
+        self.assertEqual((status["stop_reason"], status["ticket"], status["mode"]),
+                         ("stopped from the palkit window", "abc123", "custom"))
+        self.assertEqual(result["record"]["ended"], "key")
+        self.assertFalse((folder / diagnose.STOP_FILE).exists())
+        self.assertTrue(status["heartbeat"])
+
+    def test_stopping_before_play_makes_no_report(self):
+        def sample(t):
+            if t > 4:
+                diagnose.request_stop(analysis.recordings()[0])
+            return 1, 2000 * MB
+
+        with self.assertRaisesRegex(diagnose.DiagnoseError, "before play"):
+            self.run_it(sample)
+        folder = analysis.recordings()[0]
+        self.assertEqual(json.loads((folder / "status.json").read_text())["state"], "cancelled")
+        self.assertFalse((folder / "report.json").exists())
+
+    def test_a_crash_report_written_while_recording_is_a_crash(self):
+        with mock.patch.object(system, "crash_reports", return_value=["Unhandled Exception: ACCESS_VIOLATION"]):
+            folder, result, _, _ = self.run_it(lambda t: (1, 2000 * MB + int(t) * 3 * MB) if t < 50 else None,
+                                               minutes=5)
+        self.assertEqual(result["record"]["ended"], "crash")
+
+    def test_a_nearly_full_disk_stops_the_recording_and_keeps_it(self):
+        real = shutil.disk_usage
+        calls = []
+
+        def usage(path):
+            calls.append(path)
+            return real(path) if len(calls) < 2 else types.SimpleNamespace(total=1, used=1, free=MB)
+
+        with mock.patch.object(shutil, "disk_usage", usage):
+            folder, result, _, _ = self.run_it(lambda t: (1, 2000 * MB + int(t) * 3 * MB), minutes=5)
+        self.assertEqual(json.loads((folder / "status.json").read_text())["stop_reason"], "the disk is nearly full")
+        self.assertEqual(result["record"]["ended"], "cut-short")
+
+    def test_windows_refusing_to_list_programs_for_a_moment_changes_nothing(self):
+        def sample(t):
+            if 30 < t < 36:
+                raise RuntimeError("Windows could not say")
+            return 1, 2000 * MB + int(t) * 3 * MB
+
+        folder, _, _, _ = self.run_it(sample)
+        self.assertEqual(json.loads((folder / "status.json").read_text())["stop_reason"], "time limit")
+
     def test_ctrl_c_still_stops_the_capture_and_reads_what_there_is(self):
         def sample(t):
             if t > 40:
@@ -244,6 +301,56 @@ class Run(Temp):
         diagnose.compact(path)
         self.assertNotIn("abcdefgh", path.read_text())
         self.assertEqual(captures.frame_series(path), before)
+
+
+class Modes(Temp):
+    def test_the_three_modes_and_your_own(self):
+        self.assertEqual(diagnose.plan()[:2], ("standard", 10))
+        self.assertEqual(diagnose.plan("quick")[:2], ("quick", 4))
+        mode, minutes, collectors = diagnose.plan("detailed")
+        self.assertEqual((mode, minutes, "extra-counters" in collectors), ("detailed", 20, True))
+        self.assertEqual(diagnose.plan("standard", minutes=7)[:2], ("custom", 7))
+        self.assertEqual(diagnose.plan("custom", 3, ["counters", "counters"]), ("custom", 3, ("counters",)))
+        for bad in (("long",), ("standard", 0), ("standard", 121), ("custom", 5, ["everything"])):
+            with self.assertRaises(diagnose.DiagnoseError):
+                diagnose.plan(*bad)
+
+
+class Watching(Temp):
+    def test_a_full_disk_stops_the_samples_and_says_so(self):
+        watch = diagnose.Watch(self.dir / "watch.csv")
+        watch.writer = mock.Mock()
+        watch.writer.writerow.side_effect = OSError(errno.ENOSPC, "full")
+        self.assertEqual(watch.add(2.0, MB, MB)["t"], 2.0)
+        watch.add(4.0, MB, MB)
+        self.assertEqual(len(watch.problems), 1)
+        self.assertIn("the disk is full", watch.problems[0])
+
+    def test_memory_details_from_another_module_go_into_the_file(self):
+        pressure = types.SimpleNamespace(sample=lambda pid: {"commit_used_gb": 9.5, "game_ram_gb": 99, "junk": 1,
+                                                             "vram_shared_gb": None})
+        with mock.patch.object(diagnose, "_pressure", return_value=pressure):
+            watch = diagnose.Watch(self.dir / "watch.csv", detail=True)
+        watch.add(2.0, 2 * 1024 ** 3, None, pid=5)
+        watch.close()
+        series = analysis.read_watch(self.dir / "watch.csv")
+        self.assertEqual((series["commit_used_gb"], series["game_ram_gb"]), ({2: 9.5}, {2: 2.0}))
+        self.assertNotIn("vram_shared_gb", series)
+
+    def test_memory_details_that_fail_are_given_up_on_and_said(self):
+        pressure = types.SimpleNamespace(sample=mock.Mock(side_effect=ValueError("no")))
+        with mock.patch.object(diagnose, "_pressure", return_value=pressure):
+            watch = diagnose.Watch(self.dir / "watch.csv", detail=True)
+        for at in range(6):
+            watch.add(at, MB, MB, pid=5)
+        watch.close()
+        self.assertEqual((pressure.sample.call_count, len(watch.problems)), (3, 1))
+
+    def test_a_missing_module_is_said(self):
+        with mock.patch.object(diagnose, "_pressure", return_value=None):
+            watch = diagnose.Watch(self.dir / "watch.csv", detail=True)
+        watch.close()
+        self.assertIn("memory details", watch.problems[0])
 
 
 class Menu(Temp):

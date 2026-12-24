@@ -14,7 +14,9 @@ from test_analysis import Part, record
 FACTS = {"system": {"hardware": {"cpu": "Made-up CPU 3000", "gpu": ["Made-up Graphics | driver 1.2.3 of 2024-01-01"],
                                  "ram_gb": 15.7},
                     "game_build_id": "111", "engine_ini_sha": "abc", "on_battery": False,
-                    "game_settings": {"ResolutionSizeX": "1920", "ResolutionSizeY": "1200", "FrameRateLimit": "60.000000"}},
+                    "game_settings": {"ResolutionSizeX": "1920", "ResolutionSizeY": "1200", "FrameRateLimit": "60.000000",
+                                      "sg.ShadowQuality": "0", "sg.ResolutionQuality": "66.7", "bUseVSync": "True",
+                                      "FSRMode": "Off", "DLSSMode": "Off"}},
          "other_mods": [], "modules": {"profiler": {"level": "low"}}, "applied": {"profile": "low-end"}}
 STATUS = {"started": "2026-12-24T12:00:00", "state": "analysed", "palkit": "0.5.0"}
 
@@ -65,6 +67,24 @@ class Record(Temp):
         line[5]["label"] = "loading"
         self.assertEqual(history.blocks(line), [100.0, 95.0, 50.0])  # Seconds 6-15, 16-25 and 26-35.
         self.assertEqual(history.blocks([{"t": "x"}, {}, 5]), [])
+
+    def test_quality_upscaling_vsync_and_how_it_ended(self):
+        found = history.record(analysis.diagnose(analysis.load(
+            self.session("diagnose-20261224-120000", status={**STATUS, "stop_reason": "time limit"}))))
+        context = found["context"]
+        self.assertEqual(context["quality"], {"ShadowQuality": 0, "ResolutionQuality": 66.7})
+        self.assertEqual((context["upscaling"], context["vsync"]), ("FSR Off, DLSS Off", True))
+        self.assertEqual(found["ended"], "time")
+        for status, word in (({"stop_reason": "stopped with the key"}, "key"),
+                             ({"stop_reason": "stopped from the palkit window"}, "key"),
+                             ({"stop_reason": "the game was closed"}, "closed"),
+                             ({"stop_reason": "the game was closed", "crashed": "Fatal error"}, "crash"),
+                             ({"stop_reason": "capture ended"}, "cut-short"),
+                             ({"stop_reason": "stopped with Ctrl+C"}, "cut-short"),
+                             ({"stop_reason": "the disk is nearly full"}, "cut-short"), ({}, "unknown")):
+            self.assertEqual(history.ended(status), word, status)
+        empty = history.record({})["context"]
+        self.assertEqual((empty["quality"], empty["upscaling"], empty["vsync"]), ({}, "", None))
 
     def test_numbers_that_were_not_measured_are_none(self):
         found = history.record({"recording": "diagnose-20261224-120000"})
@@ -125,7 +145,12 @@ class Differences(Temp):
                                   ("system.on_battery", True, "battery"),
                                   ("applied.profile", "other", "profile"),
                                   ("modules", {}, "modules"),
-                                  ("other_mods", ["Some Mod"], "mods")):
+                                  ("other_mods", ["Some Mod"], "mods"),
+                                  ("system.game_settings.sg.ShadowQuality", None, ""),
+                                  ("system.game_settings.FSRMode", "Quality", "upscaling"),
+                                  ("system.game_settings.bUseVSync", "False", "V-Sync")):
+            if value is None:
+                continue
             with self.subTest(path=path):
                 found = history.differences(*self.records({path: value}))
                 self.assertTrue(any(word in text for text in found), found)

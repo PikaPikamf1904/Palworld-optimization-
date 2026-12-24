@@ -4,6 +4,7 @@ import array
 import collections
 import csv
 import math
+import re
 import statistics
 from pathlib import Path
 
@@ -180,7 +181,22 @@ COUNTERS = {  # key: (end of the counter's name, factor)
     "disk_idle_pct": ("% idle time", 1.0),
     "disk_sec_per_transfer": ("avg. disk sec/transfer", 1.0),
     "pages_in_per_s": ("pages input/sec", 1.0),
+    "cpu_core_max_pct": ("% processor time", 1.0),
+    "disk_queue": ("avg. disk queue length", 1.0),
+    "page_faults_per_s": ("page faults/sec", 1.0),
+    "gpu_copy_pct": ("utilization percentage", 1.0),
 }
+ONE_CORE = re.compile(r"\(\d+,\d+\)\\% processor time$")  # One core, not a total over several.
+
+
+def _columns(header, key, needle):
+    """The columns of one number. Instances are summed, except for processor cores, of which the busiest counts."""
+    found = [i for i, name in enumerate(header) if name.endswith(needle)]
+    if key == "cpu_core_max_pct":
+        return [i for i in found if ONE_CORE.search(header[i])]
+    if key in ("gpu_pct", "gpu_copy_pct"):
+        return [i for i in found if ("engtype_copy" in header[i]) == (key == "gpu_copy_pct")]
+    return found
 
 
 def counter_series(path):
@@ -196,11 +212,12 @@ def counter_series(path):
     if any(v is not None for v in limits):
         result["heat_limit_pct"] = limits
     for key, (needle, scale) in COUNTERS.items():
-        columns = [i for i, name in enumerate(header) if name.endswith(needle)]
+        columns = _columns(header, key, needle)
+        total = max if key == "cpu_core_max_pct" else sum
         samples = []
         for row in rows[1:]:
             values = [v for i in columns if i < len(row) and (v := _number(row[i])) is not None]
-            samples.append(sum(values) * scale if values else None)
+            samples.append(total(values) * scale if values else None)
         if any(v is not None for v in samples):
             result[key] = samples
     return result

@@ -6,6 +6,7 @@ import errno
 import getpass
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -98,6 +99,12 @@ def cmd_apply(args):
         raise profiles.ProfileError(f"not in {args.name}: {sorted(set(args.skip) - known)}")
     chosen = [item for item in chosen if item["id"] not in args.skip]
     ini = ini_path(args)
+    chosen, skipped = session.fitted(chosen, ini)
+    for line in session.skipped_lines(skipped):
+        print(line)
+    if skipped and not chosen:
+        print("Nothing was changed: the game is already set this low.")
+        return
     profiles.apply(ini, chosen)
     print(f"Applied {len(chosen)} setting(s) to {ini}. Undo with: palkit remove")
 
@@ -176,7 +183,7 @@ def cmd_session(args):
                 raise session.SessionError("--quick records only the game as it is. Leave out --arms")
             args.arms, args.runs, args.laps = "vanilla", 1, 1
         if not args.arms:
-            raise session.SessionError("--arms is needed, for example --arms vanilla,low-end")
+            raise session.SessionError("--arms is needed, for example --arms vanilla,balanced")
         current = session.Session.create(args.scenario, args.arms.split(","), args.runs, args.seconds, args.laps,
                                          args.seed, ini, warmup=not args.quick)
     session.run(current, not args.no_launch, args.key, not args.no_backup)
@@ -320,13 +327,32 @@ def cmd_modules(args):
           "To undo everything: palkit restore")
 
 
+def diagnose_words(args):
+    """The diagnose command as typed, for starting it again in an administrator window."""
+    words = ["diagnose", "--mode", args.mode, "--key", args.key]
+    if args.minutes:
+        words += ["--minutes", str(args.minutes)]
+    if args.collect is not None:
+        words += ["--collect", args.collect]
+    if args.ticket:
+        words += ["--ticket", args.ticket]
+    words += [flag for flag, on in (("--no-launch", args.no_launch), ("--no-open", args.no_open)) if on]
+    return words
+
+
 def cmd_diagnose(args):
+    collectors = None if args.collect is None else [w for w in args.collect.split(",") if w]
+    mode = "custom" if args.mode == "custom" else args.mode
+    diagnose.plan(mode, args.minutes, collectors)  # Say what is wrong with the choice before asking for anything.
+    if args.ticket and not re.fullmatch(r"[A-Za-z0-9-]{1,64}", args.ticket):
+        raise diagnose.DiagnoseError("a ticket is letters, digits and '-'")
     if not checks.may_capture():
         print("Recording frames needs administrator rights. Windows asks now; the diagnosis goes on in the new window.")
-        if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd", "diagnose"):
+        if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd", subprocess.list2cmdline(diagnose_words(args))):
             sys.exit(0)
     with system.only_one():  # Not around the lines above: the new window needs the lock.
-        diagnose.run(args.minutes, not args.no_launch, args.key, not args.no_open)
+        diagnose.run(args.minutes, not args.no_launch, args.key, not args.no_open, mode=mode, collectors=collectors,
+                     ticket=args.ticket)
 
 
 def results_folder(name):
@@ -480,7 +506,7 @@ def build_parser():
             command.add_argument("name", nargs="?")
     guided = add("session", cmd_session, "guided benchmark of several arms")
     guided.add_argument("scenario", help="any name, for example travel")
-    guided.add_argument("--arms", help="comma-separated, e.g. vanilla,low-end")
+    guided.add_argument("--arms", help="comma-separated, e.g. vanilla,balanced")
     guided.add_argument("--quick", action="store_true", help="one launch, one recording: shows what to test first")
     guided.add_argument("--runs", type=positive, default=5, help="game launches per arm (default 5)")
     guided.add_argument("--laps", type=positive, default=2, help="recordings per launch (default 2)")
@@ -508,7 +534,12 @@ def build_parser():
     mods.add_argument("--yes", action="store_true", help="accept that a module is experimental")
     mods.add_argument("--game")
     one = add("diagnose", cmd_diagnose, "record while you play and say what slows the game")
-    one.add_argument("--minutes", type=positive, default=diagnose.MINUTES, help="stop after this much play (default 10)")
+    one.add_argument("--mode", default="standard", choices=[*diagnose.MODES, "custom"],
+                     help="quick (4 min), standard (10 min, default), detailed (20 min) or custom")
+    one.add_argument("--minutes", type=positive, help="stop after this much play, instead of the mode's length")
+    one.add_argument("--collect", metavar="LIST", help="what to record besides frames, comma-separated: " +
+                     ", ".join(diagnose.COLLECTORS))
+    one.add_argument("--ticket", default="", help=argparse.SUPPRESS)
     one.add_argument("--no-launch", action="store_true", help="start the game yourself")
     one.add_argument("--no-open", action="store_true", help="do not open the report afterwards")
     one.add_argument("--key", default="F9", help="stop key on Windows (default F9)")
