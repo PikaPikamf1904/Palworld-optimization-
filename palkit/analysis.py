@@ -308,13 +308,13 @@ def _capped_by_settings(settings, cap):
 def quality_level(settings):
     """The quality level the game is set to (0 is Low), or None if it is not known.
 
-    The game's Low preset leaves one group above 0, so "nearly all at 0" counts as Low.
+    The game's Low preset leaves one group at 1, so "nearly all at 0 and none above 1" counts as Low.
     """
     levels = [captures._number(v) for k, v in settings.items() if k.startswith("sg.") and k != "sg.resolutionquality"]
     levels = [v for v in levels if v is not None]
     if not levels:
         return None
-    return 0 if sum(v <= 0 for v in levels) >= 0.8 * len(levels) else max(levels)
+    return 0 if max(levels) <= 1 and sum(v <= 0 for v in levels) >= 0.8 * len(levels) else max(levels)
 
 
 def _upscaler_on(settings, hardware):
