@@ -1146,7 +1146,10 @@ def write(folder, stutter_ms=None):
     target = recording["folder"]
     (target / "report.md").write_text(to_markdown(result), encoding="utf-8", errors="replace")
     (target / "report.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
-    (target / "report.html").write_text(webreport.render(result), encoding="utf-8", errors="replace")
+    when = result["record"]["when"]
+    earlier = [r for r in history.records(target.parent)
+               if r["id"] != target.name and (not when or str(r.get("when") or "") < when)]
+    (target / "report.html").write_text(webreport.render(result, earlier), encoding="utf-8", errors="replace")
     return result
 
 
