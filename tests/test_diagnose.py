@@ -127,7 +127,7 @@ class Monitor(Temp):
 class Run(Temp):
     """diagnose.run with the Linux capture replaced."""
 
-    def run_it(self, sample, minutes=1):
+    def run_it(self, sample, minutes=1, observer=None):
         clock, made = Clock(), []
 
         class Fake(Capture):
@@ -149,7 +149,7 @@ class Run(Temp):
                 mock.patch.object(system, "memory_available", return_value=None), \
                 mock.patch.object(facts, "collect", return_value={"collected": "now"}), \
                 mock.patch.object(facts, "game_dir", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out:
-            folder, result = diagnose.run(minutes=minutes, show=False)
+            folder, result = diagnose.run(minutes=minutes, show=False, observer=observer)
         return folder, result, made[0], out.getvalue()
 
     def test_from_start_to_zip(self):
@@ -164,6 +164,54 @@ class Run(Temp):
             self.assertIn(name, names)
         self.assertIn("The one thing to do next", out)
         self.assertEqual(diagnose.history()[0][0], folder)
+
+    class Watcher:
+        def __init__(self, fail=None):
+            self.fail, self.calls, self.folder, self.status = fail, [], None, None
+
+        def begin(self, folder, status):
+            self.folder, self.status = folder, status
+            self._did("begin")
+
+        def look(self, now, sample):
+            self.states = self.status["state"], now, sample
+            self._did("look")
+
+        def close(self, reason):
+            self.reason = reason
+            self._did("close")
+
+        def _did(self, name):
+            self.calls.append(name)
+            if self.fail == name:
+                raise KeyError("observer broke")
+
+    def test_an_observer_watches_from_capture_to_the_end(self):
+        watcher = self.Watcher()
+        folder, _, _, _ = self.run_it(lambda t: (1, 2000 * MB + int(t) * 3 * MB), observer=watcher)
+        self.assertEqual((watcher.calls[0], watcher.calls[-1], watcher.calls.count("begin"), watcher.calls.count("close")),
+                         ("begin", "close", 1, 1))
+        state, now, sample = watcher.states
+        self.assertEqual((watcher.folder, state, watcher.reason), (folder, "recording", "time limit"))
+        self.assertGreater(now, 60)
+        self.assertIn("game_ram_gb", sample)
+        with self.assertRaises(TypeError):
+            watcher.status["state"] = "changed"  # It may read the status, never write it.
+        self.assertNotIn("observer_error", json.loads((folder / "status.json").read_text()))
+
+    def test_a_failing_observer_never_spoils_the_recording(self):
+        for fail, calls in (("begin", ["begin", "close"]), ("look", ["begin", "look", "close"]), ("close", None)):
+            with self.subTest(fail=fail):
+                watcher = self.Watcher(fail)
+                folder, result, capture, out = self.run_it(lambda t: (1, 2000 * MB + int(t) * 3 * MB), observer=watcher)
+                status = json.loads((folder / "status.json").read_text())
+                self.assertEqual((status["state"], status["stop_reason"]), ("analysed", "time limit"))
+                self.assertTrue(status["observer_error"].startswith(fail), status["observer_error"])
+                self.assertEqual(out.count("live watcher"), 1)
+                self.assertGreater(result["seconds"], 60)
+                if calls:
+                    self.assertEqual(watcher.calls, calls)
+                self.assertEqual(watcher.calls.count("close"), 1)
 
     def test_ctrl_c_still_stops_the_capture_and_reads_what_there_is(self):
         def sample(t):

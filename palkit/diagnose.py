@@ -14,9 +14,10 @@ import shutil
 import subprocess
 import tempfile
 import time
+import types
 from pathlib import Path
 
-from . import analysis, bundle, captures, facts, modules, profiles, recorder, session, system, ui
+from . import __version__, analysis, bundle, captures, facts, modules, profiles, recorder, session, system, ui
 
 STATUS = "status.json"
 MINUTES = 10
@@ -31,6 +32,47 @@ KEEP_COLUMNS = ("application", "processid", "swapchainaddress", "timeinseconds",
 
 class DiagnoseError(RuntimeError):
     """The diagnosis could not be made."""
+
+
+class Observed:
+    """Passes a recording on to an observer. An observer that fails is told to close and is not called again.
+
+    Nothing it raises reaches the recording, except Ctrl+C.
+    """
+
+    def __init__(self, observer):
+        self.observer, self.open, self.error = observer, False, None
+
+    def _call(self, name, *arguments):
+        try:
+            getattr(self.observer, name)(*arguments)
+            return True
+        except Exception as error:  # Anything: it is not this module's code, and the recording must go on.
+            self.error = f"{name}: {type(error).__name__}: {str(error)[:200]}"
+            ui.say(f"\nThe live watcher stopped with an error ({type(error).__name__}). Recording goes on without it.")
+            return False
+
+    def begin(self, folder, status):
+        if self.observer is None:
+            return
+        self.open = True
+        if not self._call("begin", folder, types.MappingProxyType(status)):
+            self.close("observer error")
+
+    def look(self, now, sample):
+        if self.open and not self._call("look", now, dict(sample)):
+            self.close("observer error")
+
+    def close(self, reason):
+        if not self.open:
+            return
+        self.open = False
+        try:
+            self.observer.close(reason)
+        except Exception as error:
+            if self.error is None:
+                self.error = f"close: {type(error).__name__}: {str(error)[:200]}"
+                ui.say(f"\nThe live watcher did not close cleanly ({type(error).__name__}).")
 
 
 class Gameplay:
@@ -191,6 +233,7 @@ class Watch:
             row.update(self.linux_counters(at))
         self.writer.writerow(row)
         self.handle.flush()
+        return row
 
     def close(self):
         self.handle.close()
@@ -245,7 +288,7 @@ def _helper_cpu(pids):
     return round(sum(used for pid, _, used in system._windows_processes() if pid in pids), 2)
 
 
-def monitor(capture, watch, key, minutes, attached, status, folder):
+def monitor(capture, watch, key, minutes, attached, status, folder, observed=None):
     """Look every two seconds until there is a reason to stop. Returns it."""
     start = time.monotonic()
     detector = Gameplay(attached)
@@ -272,8 +315,13 @@ def monitor(capture, watch, key, minutes, attached, status, folder):
                 if gone >= 2:
                     return "the game was closed"
                 memory = sample[1] if sample else 0
-                watch.add(now - start, memory, system.memory_available())
+                row = watch.add(now - start, memory, system.memory_available())
+                if observed:
+                    # "now" for an observer counts from capture_epoch, the wall-clock time the capture began.
+                    observed.look(round(time.time() - status.get("capture_epoch", time.time()), 1), row)
                 drawing = capture.drawing() or drawing
+                if drawing and "first_frame_s" not in status and status.get("launched_epoch"):
+                    status["first_frame_s"] = round(time.time() - status["launched_epoch"], 1)
                 if not capture.alive():
                     return "time limit" if now - start >= limit - 5 else "capture ended"
                 if recording_since is None:
@@ -341,8 +389,12 @@ def open_file(path):
     return True
 
 
-def run(minutes=MINUTES, launch=True, key_name="F9", show=True):
-    """The whole diagnosis. Returns (folder, result or None)."""
+def run(minutes=MINUTES, launch=True, key_name="F9", show=True, observer=None):
+    """The whole diagnosis. Returns (folder, result or None).
+
+    `observer` may watch along: begin(folder, status) when the capture starts, look(seconds since
+    capture_epoch, row of watch.csv) at every look, and close(reason) once. See docs/architecture.md.
+    """
     if system.IS_WINDOWS:
         recorder.find_presentmon()
         from . import checks
@@ -357,7 +409,7 @@ def run(minutes=MINUTES, launch=True, key_name="F9", show=True):
         ui.say(f"Last recording: {last.name}")
     folder = new_folder()
     status = {"state": "preparing", "started": datetime.datetime.now().isoformat(timespec="seconds"),
-              "minutes": minutes}
+              "minutes": minutes, "palkit": __version__}
     save_status(folder, status)
     ui.say("Looking at this PC (about half a minute). Nothing is changed.")
     found = bundle.scrub_values(facts.collect(folder))
@@ -375,9 +427,11 @@ def run(minutes=MINUTES, launch=True, key_name="F9", show=True):
             ui.say("Press Left Shift + F2 in the game once, or nothing is recorded (MangoHud only starts by itself "
                    "with a freshly started game).")
     else:
+        launched = time.time()
         if not (launch and system.launch_game()):
             ui.say("Start Palworld now.")
         else:
+            status["launched_epoch"] = launched
             ui.say("Starting Palworld through Steam.")
         status["state"] = "waiting for the game"
         save_status(folder, status)
@@ -390,14 +444,16 @@ def run(minutes=MINUTES, launch=True, key_name="F9", show=True):
 
     capture = watch = None
     reason = "cut short"
+    observed = Observed(observer)
     try:
         sample = system.game_sample()
         capture = mango or WindowsCapture(folder, sample[0] if sample else 0, total)
         status.update(state="waiting for play", capture_epoch=time.time())
         save_status(folder, status)
         watch = Watch(folder / "watch.csv")
+        observed.begin(folder, status)
         with key:
-            reason = monitor(capture, watch, key, minutes, attached, status, folder)
+            reason = monitor(capture, watch, key, minutes, attached, status, folder, observed)
             if reason == "capture ended":
                 ui.say(capture.problem())
     except KeyboardInterrupt:
@@ -409,6 +465,9 @@ def run(minutes=MINUTES, launch=True, key_name="F9", show=True):
         finally:
             if watch:
                 watch.close()
+            observed.close(reason)
+            if observed.error:
+                status["observer_error"] = observed.error
             status.update(state="recorded", stop_reason=reason,
                           ended=datetime.datetime.now().isoformat(timespec="seconds"))
             save_status(folder, status)

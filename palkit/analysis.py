@@ -11,7 +11,7 @@ import math
 import statistics
 from pathlib import Path
 
-from . import captures, modules, recorder, report, stats
+from . import captures, history, modules, recorder, report, stats
 
 # How sure a finding can be, written down here and copied into the report.
 RULES = {
@@ -40,6 +40,10 @@ RULES = {
 ORDER = list(RULES)
 RANK = {"high": 0, "medium": 1, "low": 2}
 NOTES = ("loading", "crashes")  # Worth telling, but not "what is wrong".
+# Which limit of docs/architecture.md a finding stands for. Findings not listed hold back no frame rate.
+LIMITS = {"graphics": "graphics", "processor": "processor", "memory": "memory", "heat": "heat", "storage": "storage",
+          "frame-limit": "frame-limit", "background": "background", "mod-conflict": "mod-conflict",
+          "no-single-limit": "mixed"}
 # Windows' own indexing, update and maintenance work: it ends by itself, and a player cannot usefully close it.
 HOUSEKEEPING = ("searchindexer", "searchprotocolhost", "searchfilterhost", "compattelrunner", "taskhostw", "tiworker",
                 "trustedinstaller", "mousocoreworker", "wuauclt", "mscorsvw", "ngentask", "devicecensus", "defrag")
@@ -227,7 +231,20 @@ def segments(seconds):
 
 def _finding(name, confidence, title, evidence, alternatives, action):
     return {"id": name, "confidence": confidence, "title": title, "evidence": evidence, "alternatives": alternatives,
-            "action": action, "rule": RULES[name]}
+            "action": action, "rule": RULES[name], "limit": LIMITS.get(name)}
+
+
+def limit_of(findings):
+    """The one thing that holds the frame rate back, as docs/architecture.md names them. `findings` are sorted."""
+    head = next((f for f in findings if f["id"] not in NOTES), None)
+    if head is None:
+        return "unknown"
+    if head["id"] == "not-gameplay":
+        return "not-gameplay"
+    # A loader or mod that is merely there limits nothing. It needs a failed module or a crash in the loader.
+    if head["id"] == "mod-conflict" and head["confidence"] == "low":
+        return "unknown"
+    return head["limit"] or "unknown"
 
 
 def _settings(facts):
@@ -587,16 +604,27 @@ def diagnose(recording):
     findings += _background_finding(view) + _mod_findings(view) + _crash_finding(view)
     findings.sort(key=lambda f: (f["id"] != "not-gameplay", f["id"] in NOTES, RANK[f["confidence"]], ORDER.index(f["id"])))
     status = recording["status"]
-    return {"recording": recording["folder"].name, "seconds": len(seconds), "frames": len(recording["frames"]),
+    result = {"recording": recording["folder"].name, "seconds": len(seconds), "frames": len(recording["frames"]),
             "gameplay_seconds": len(played), "steady_seconds": len(steady),
             "usual_frame_ms": None if usual is None else round(usual, 1), "metrics": metrics,
             "frame_limit_seen": cap, "gpu_busy_steady_pct": None if view["share"] is None else round(view["share"], 1),
             "gpu_busy_all_pct": None if view["share_all"] is None else round(view["share_all"], 1),
             "segments": view["segments"], "findings": findings, "summary": _summary(findings, view),
             "runtime": view["runtime"], "damaged_events": recording["damaged_events"], "status": status, "facts": facts,
-            "timeline": [{"t": s["t"], "label": s["label"],
-                          **{k: round(s[k], 3) for k in ("median", "max", "ram_available_gb", "game_ram_gb") if k in s}}
-                         for s in seconds]}
+            "limit": limit_of(findings), "timeline": [_point(s) for s in seconds]}
+    result["record"] = history.record(result)
+    return result
+
+
+def _point(entry):
+    """One second of the timeline as the report keeps it."""
+    point = {"t": entry["t"], "label": entry["label"], "n": entry["n"],
+             **{k: round(entry[k], 3) for k in ("median", "max", "ram_available_gb", "game_ram_gb") if k in entry}}
+    if entry["n"]:
+        point["ms"] = round(entry["ms"], 1)
+        if entry["gpu_of"]:
+            point["gpu"] = round(100 * entry["gpu_ms"] / entry["gpu_of"], 1)
+    return point
 
 
 def summary_text(result):
