@@ -5,6 +5,8 @@ format=1
 # Read only: writes measurements to events.jsonl. level: low, normal or high.
 profiler=off
 profiler.level=low
+# on: at level high, also count the game's objects. Each count is a short stop of the game.
+profiler.counts=off
 
 # EXPERIMENTAL, dedicated server only: no distant scenery kept loaded around bases.
 far-sources=off
@@ -13,5 +15,10 @@ far-sources=off
 gc-pacing=off
 gc-pacing.busy-interval=60
 
-# EXPERIMENTAL: less loading work per frame in normal play, the usual amount after a teleport.
+# EXPERIMENTAL: less loading work per frame in normal play, more during fast travel and after a
+# teleport. No effect on a player's game has been measured.
 stream-pacing=off
+
+# EXPERIMENTAL: picture settings changed while the game runs. palkit writes these lines; by hand,
+# name only the ones you want, for example live-settings.shadow-distance=0.6
+live-settings=off

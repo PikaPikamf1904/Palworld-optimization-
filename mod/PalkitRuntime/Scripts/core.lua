@@ -14,7 +14,7 @@
 
 local core = {}
 
-core.RUNTIME = "0.1.0"
+core.RUNTIME = "0.2.0"
 core.MODULES = { "profiler", "far-sources", "gc-pacing", "stream-pacing", "live-settings" }
 
 local POLL_MS = 500
