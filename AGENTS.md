@@ -12,7 +12,7 @@ Tools and settings profiles for testing Palworld v1.1.1 performance. No settings
 - `palkit.sh`, `palkit.cmd`: launchers.
 - `config/settings.json`: profiles and setting values. Changed by the coordinator only.
 - `diagnostics/ammo/`, `diagnostics/pc/`: read-only PowerShell checks for Windows.
-- `docs/`: guides. `docs/low-end.md` has its sources in `docs/low-end-sources.md`.
+- `docs/`: guides. `docs/architecture.md` says which file owns which job and what they pass to each other. `docs/low-end.md` has its sources in `docs/low-end-sources.md`.
 - `tests/`: unittest files. `tests/live/`: shell checks that need Xvfb, MangoHud and Vulkan. unittest does not run them.
 - `mod/PalkitProbe/`: optional UE4SS script. Never use it on official servers.
 - `mod/PalkitRuntime/`: modular UE4SS Lua mod, every module off by default. `docs/runtime-mod.md` is the agreement between it and `palkit/modules.py`.
