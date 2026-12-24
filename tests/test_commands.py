@@ -54,6 +54,15 @@ print("http.server" in sys.modules, "palkit.webui" in sys.modules, "palkit.webre
         self.assertEqual(done.stdout.splitlines()[-1].split()[-4:], ["False"] * 4)
         self.assertIn("  9. Exit", done.stdout)
 
+    @unittest.skipUnless(os.name == "nt", "needs Windows")
+    def test_a_double_click_on_windows_shows_the_menu_and_9_ends_it(self):
+        done = subprocess.run([os.environ["COMSPEC"], "/d", "/c", str(ROOT / "Start-Here.cmd")], input="2\n0\n8\n0\n9\n",
+                              capture_output=True, text=True, timeout=100)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for text in ("1. Diagnose my game", "Make a plan for a steady 30 FPS", "Uninstall palkit", "9. Exit"):
+            self.assertIn(text, done.stdout)
+        self.assertNotIn("Press any key", done.stdout)
+
     def test_the_administrator_window_records_first_and_then_shows_the_menu(self):
         sent, ran = [], []
         with mock.patch.object(cli.checks, "may_capture", return_value=False), contextlib.redirect_stdout(io.StringIO()), \
