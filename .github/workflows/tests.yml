@@ -1,0 +1,55 @@
+# Runs the tests on free runners. It uploads nothing and needs no secrets.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Lua for the runtime mod's tests
+        run: sudo apt-get update -q && sudo apt-get install -qy lua5.4
+      - run: python -W error -m unittest discover -s tests
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -W error -m unittest discover -s tests
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build the packages twice and compare them
+        run: |
+          python packaging/build.py --cache /tmp/cache --output /tmp/one
+          python packaging/build.py --cache /tmp/cache --output /tmp/two
+          diff -r /tmp/one /tmp/two
