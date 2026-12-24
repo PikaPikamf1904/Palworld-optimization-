@@ -947,7 +947,7 @@ class BackupTest(Temp):
             backup.backup(self.saves, self.dir / "copies")
 
     def test_no_command_writes_to_saves(self):
-        """Static guard: only backup.py mentions the save folder, and only as a source."""
+        """Static guard: only backup.py mentions the save folder, and there only restore() changes anything in it."""
         for path in (ROOT / "palkit").glob("*.py"):
             text = path.read_text(encoding="utf-8")
             if path.name not in ("backup.py", "system.py"):
