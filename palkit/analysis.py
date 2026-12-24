@@ -165,11 +165,15 @@ def label(seconds, before=0):
     A menu or title screen: the game's memory does not move at all and the graphics chip is not at its limit.
     Seconds before `before`, when the recorder had not yet seen play, count as menu too.
     """
+    still = [False] * len(seconds)
+    for start in range(max(1, len(seconds) - 14)):  # Every second of a 15 s stretch without any change is still.
+        memory = [s["game_ram_gb"] for s in seconds[start:start + 15] if "game_ram_gb" in s]
+        if len(memory) >= 6 and max(memory) - min(memory) < MENU_FLAT_GB:
+            still[start:start + 15] = [True] * len(still[start:start + 15])
     menus = []
     for at, entry in enumerate(seconds):
-        memory = [s["game_ram_gb"] for s in seconds[max(0, at - 10):at + 11] if "game_ram_gb" in s]
-        flat = len(memory) >= 8 and max(memory) - min(memory) < MENU_FLAT_GB
-        share = _share(seconds[max(0, at - 5):at + 6])
+        flat = still[at]
+        share = _share(seconds[max(0, at - 2):at + 3])
         if flat and share is None:  # Without graphics data, a menu must also give very even frames.
             near = [s for s in seconds[max(0, at - 5):at + 6] if s["n"]]
             flat = bool(near) and statistics.median(s["max"] for s in near) <= 1.2 * statistics.median(s["median"] for s in near)
