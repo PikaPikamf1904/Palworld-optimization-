@@ -10,46 +10,105 @@ import io
 import sys
 import time
 
-from . import dialogs, modules, profiles, recorder, session
+from . import autotune, backup, dialogs, facts, modules, profiles, recorder, session, tuner
 
 Item = collections.namedtuple("Item", "label note action")
 Screen = collections.namedtuple("Screen", "title text items")
 SCENARIOS = (("travel", "Fly or run the same route"), ("small-base", "Stand in a small base"),
              ("large-base", "Stand in your biggest base"))
+SHOWN_RESULTS = 8
 SHOWN = 30  # Lines of a command's output repeated in a window.
 
 
 def top():
-    """The first screen. Its first six numbers never change; unfinished tests come after them."""
-    items = [
-        Item("Diagnose my game", "Play normally for a few minutes; palkit says what is slowing it", ["diagnose"]),
-        Item("Benchmark", "Measure and compare settings", benchmark),
-        Item("View results", "Open earlier diagnoses and reports", results),
-        Item("Optimization modules", "Experimental mod modules: install, turn on or off", module_screen),
-        Item("Restore original settings", "Undo palkit's settings and turn its modules off", restore),
-        Item("More", "Profiles, PC check, send results, troubleshoot, uninstall", more),
-    ]
-    items += [Item(f"Continue the unfinished test '{name}'", "", ["session", "--resume", "--", name])
-              for name in session.unfinished()]
-    return Screen("Palworld optimization kit", "", items)
-
-
-def more(menu):
-    return Screen("More", "", [
-        Item("Performance profile", "Apply a set of lower game settings", profile_screen),
-        Item("Check this PC", "Look for anything that would spoil a test", ["check"]),
-        Item("Export diagnostic package", "One zip of results to send to someone", ["bundle"]),
-        Item("Troubleshoot", "What is installed, what failed, what to try", ["troubleshoot"]),
-        Item("Copy my saves to a safe place", "", ["backup-saves"]),
-        Item("Uninstall palkit", "Undo everything outside this folder", uninstall),
-        Item("Open palkit's window", "The same jobs on larger pages, in your browser", ["window"]),
+    """The first screen. Its numbers never change; the way out is the one after the last."""
+    return Screen("Palworld optimization kit", "", [
+        Item("Diagnose my game", "Play 5 minutes; it starts, stops and reports by itself", ["diagnose", "--from-menu"]),
+        Item("Optimize my game", "A plan for a steady frame rate: try, compare, keep or undo", optimize),
+        Item("Check PC", "Anything on this PC that slows the game or spoils a test", ["check"]),
+        Item("Check mod conflicts", "Mod loaders, mods, and moving one out of the way", mods),
+        Item("Manage optimization modules", "Experimental, all off by default", module_screen),
+        Item("View results", "Earlier diagnoses, crashes, unfinished tests", results),
+        Item("Export diagnostics", "One zip to send to someone, without private details", ["bundle"]),
+        Item("Restore original settings", "Undo palkit's changes; also save copies and uninstall", restore_screen),
     ])
 
 
+def optimize(menu):
+    plan = autotune.standing()
+    state = plan["state"] if plan else ""
+    items = []
+    if state == "applied":
+        text = f"A plan for {plan['target_fps']:g} FPS is in use. {plan['next']}"
+        items = [Item("Compare", "Your recordings before and after", ["tune", "compare"]),
+                 Item("Keep the changes", "", ["tune", "keep"]), Item("Undo the changes", "", ["tune", "undo"]),
+                 Item("Show the plan again", "", ["tune", "show"])]
+    else:
+        text = "Nothing changes before you choose Apply. No setting has a measured FPS result yet."
+        if state == "proposed":
+            text = f"A plan for {plan['target_fps']:g} FPS is ready. {plan['next']}"
+            if plan["steps"]:
+                items.append(Item("Apply the plan", "Close Palworld first", ["tune", "apply"]))
+            items.append(Item("Show the plan", "", ["tune", "show"]))
+        elif state == "needs-baseline":
+            text = plan["next"]
+        items += [Item("Make a plan for a steady 30 FPS", "The goal for laptops without a graphics card",
+                       ["tune", "plan", "--fps", "30", "--priority", "stable"]),
+                  Item("Make a plan for another goal", "", goals)]
+    items += [Item("Apply a profile", "A fixed set of lower settings, without a plan", profile_screen),
+              Item("Measure more", "Longer recordings and strict comparisons", benchmark)]
+    return Screen("Optimize my game", text, items)
+
+
+def goals(menu):
+    return Screen("Which frame rate?", "", [
+        Item(f"{fps} FPS", "", ["tune", "plan", "--fps", str(fps), "--priority", "stable"]) for fps in tuner.TARGETS])
+
+
+def mods(menu):
+    game = facts.game_dir()
+    if game is None:
+        menu.front.message("Check mod conflicts", "Palworld was not found. Install it with Steam and start it once.")
+        return None
+    items = [Item(f"Move aside: {item['title']}", "Nothing is deleted", aside(item)) for item in facts.can_set_aside(game)]
+    items += [Item(f"Put back: {record['title']}", "", ["put-back", record["record"]]) for record in facts.set_aside_list(game)]
+    items += [Item("Endless ammo, or you cannot jump", "Collects evidence; there is no fix yet", ["problem"]),
+              Item("Show everything", "PC check, mods, crashes and what to try", ["troubleshoot"])]
+    return Screen("Check mod conflicts", facts.states_text(facts.states(game)), items)
+
+
+def aside(item):
+    def act(menu):
+        text = f"{item['what']}\nThese move to the folder '{facts.ASIDE}' inside the game:\n  " + "\n  ".join(item["paths"])
+        return ["set-aside", item["id"], "--yes"] if menu.front.confirm(f"Move aside: {item['title']}?", text, "Move them") else None
+    return act
+
+
+def restore_screen(menu):
+    return Screen("Restore original settings", "", [
+        Item("Restore original settings", "Undo palkit's settings and turn its modules off", restore),
+        Item("Copy my saves to a safe place", "", ["saves", "backup"]),
+        Item("Put a copy of my saves back", "Asks first; your present saves are kept", save_copies),
+        Item("Uninstall palkit", "Undo everything outside this folder", uninstall),
+    ])
+
+
+def save_copies(menu):
+    items = [Item(entry["when"] + (f"  {entry['label']}" if entry["label"] else ""), f"{entry['files']} files",
+                  ["saves", "restore", entry["name"]]) for entry in backup.everything() if entry["complete"]]
+    if not items:
+        menu.front.message("Copies of your saves", "There is no copy yet.")
+        return None
+    return Screen("Which copy?", "Close Palworld first. Nothing happens before you type yes.", items[:SHOWN_RESULTS])
+
+
 def benchmark(menu):
-    items = [Item("Quick look", "One launch, one short recording: about 5 minutes", quick)]
+    items = [Item("Diagnose for 20 minutes", "For freezes that come now and then", ["diagnose", "--mode", "detailed"]),
+             Item("Diagnose and name the limit while playing", "Aims for 30 FPS and changes nothing",
+                  ["diagnose", "--watch", "recommend", "--fps", "30"]),
+             Item("Quick look", "One launch, one short recording: about 5 minutes", quick)]
     items += [Item(f"Compare a profile: {name}", note + "; about an hour", compare(name)) for name, note in SCENARIOS]
-    return Screen("Benchmark", "For an everyday answer use 'Diagnose my game' instead.", items)
+    return Screen("Measure more", "For an everyday answer use 'Diagnose my game' instead.", items)
 
 
 def quick(menu):
@@ -91,14 +150,14 @@ def uninstall(menu):
 
 
 def results(menu):
-    items = [Item(text, "", ["results", "--open", folder.name]) for folder, text in _history()[:8]]
+    items = [Item(text, "", ["results", "--open", folder.name]) for folder, text in _history()[:SHOWN_RESULTS]]
     reports = sorted((p.parent for p in recorder.RESULTS.glob("*/report.md")), key=lambda p: p.stat().st_mtime, reverse=True)
     items += [Item(f"Benchmark report: {folder.name}", "", ["results", "--open", folder.name]) for folder in reports[:5]]
-    if not items:
-        menu.front.message("View results", "Nothing has been recorded yet. Choose 'Diagnose my game' first.")
-        return None
-    items.append(Item("Export diagnostic package", "One zip of results to send to someone", ["bundle"]))
-    return Screen("Results", "Newest first.", items)
+    text = "Newest first." if items else "Nothing has been recorded yet. Choose 'Diagnose my game' first."
+    items += [Item(f"Continue the unfinished test '{name}'", "", ["session", "--resume", "--", name])
+              for name in session.unfinished()]
+    items.append(Item("Crashes and unexpected stops", "Grouped, with what to try", ["crashes"]))
+    return Screen("View results", text, items)
 
 
 def _history():
@@ -168,8 +227,10 @@ class Menu:
 
     def do(self, command):
         """Run a command. With windows in use, its output is also shown in one."""
-        if not self.front.windows or command == ["window"]:  # The window shows its own results.
+        if not self.front.windows:
             self.run_command(command)
+            if sys.stdin and sys.stdin.isatty():
+                input("\nPress Enter to go back to the menu. ")
             return
         out, err = _Copy(sys.stdout), _Copy(sys.stderr)
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -186,7 +247,7 @@ class Menu:
             if screen is None:
                 path.pop()
                 continue
-            chosen = self.front.choose(screen, "Quit" if len(path) == 1 else "Back")
+            chosen = self.front.choose(screen, "Exit" if len(path) == 1 else "Back")
             if chosen is None:
                 path.pop()
                 continue

@@ -225,7 +225,7 @@ class OtherFindings(Temp):
     def test_the_game_program_size_reaches_the_report(self):
         facts = {"game_program": {"name": "Palworld-Win64-Shipping.exe", "bytes": 148882944}}
         folder = record(self.dir / "r", [Part(60, gpu=0.8)], facts=facts)
-        analysis.write(folder)
+        analysis.write(folder, html=True)
         for name in ("report.md", "report.html", "report.json"):
             self.assertIn("148882944", (folder / name).read_text(encoding="utf-8"), name)
 
@@ -488,7 +488,7 @@ class Html(Temp):
         facts = {"system": {"background": [[nasty, 30]]}, "not_read": [nasty],
                  "inventory": {"loader": "unclear", "loader_files": [{"name": nasty}]}}
         folder = record(self.dir / "r", [Part(60, gpu=0.9)], facts=facts, status={"started": nasty})
-        analysis.write(folder)
+        analysis.write(folder, html=True)
         page = (folder / "report.html").read_text(encoding="utf-8")
         # The page has its own script and a data block, and nothing from outside becomes either.
         self.assertEqual(page.count("<script"), 2)

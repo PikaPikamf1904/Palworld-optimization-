@@ -352,7 +352,7 @@ def diagnose_words(args):
         words += ["--ticket", args.ticket]
     if args.watch:
         words += ["--watch", args.watch] + (["--fps", str(args.fps)] if args.fps is not None else [])
-    words += [flag for flag, on in (("--no-launch", args.no_launch), ("--no-open", args.no_open)) if on]
+    words += [flag for flag, on in (("--no-launch", args.no_launch), ("--html", args.html)) if on]
     return words
 
 
@@ -367,10 +367,10 @@ def cmd_diagnose(args):
         print(f"{watcher.note} palkit recommends instead.")
     if not checks.may_capture():
         print("Recording frames needs administrator rights. Windows asks now; the diagnosis goes on in the new window.")
-        if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd", ui.batch_words(diagnose_words(args))):
+        if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd", ui.batch_words(["menu", "--diagnose"] if args.from_menu else diagnose_words(args))):
             sys.exit(0)
     with system.only_one():  # Not around the lines above: the new window needs the lock.
-        diagnose.run(args.minutes, not args.no_launch, args.key, not args.no_open, mode=mode, collectors=collectors,
+        diagnose.run(args.minutes, not args.no_launch, args.key, args.html, mode=mode, collectors=collectors,
                      ticket=args.ticket, observer=watcher)
 
 
@@ -383,9 +383,9 @@ def cmd_analyze(args):
     folder = results_folder(args.folder) if args.folder else next(iter(analysis.recordings()), None)
     if folder is None:
         raise captures.CaptureError("there is no diagnosis yet. Run: palkit diagnose")
-    result = analysis.write(folder, args.stutter_ms)
+    result = analysis.write(folder, args.stutter_ms, args.html)
     print(analysis.summary_text(result))
-    print(f"\nSaved {analysis.locate(folder) / 'report.html'}")
+    print(f"\nSaved {analysis.locate(folder) / ('report.html' if args.html else 'report.txt')}")
 
 
 def cmd_results(args):
@@ -394,15 +394,16 @@ def cmd_results(args):
         print("\n".join(lines) if lines else "No diagnosis yet. Run: palkit diagnose")
         return
     folder = results_folder(args.open)
-    if folder.name.startswith("diagnose-") and not (folder / "report.html").is_file():
-        analysis.write(folder)
-    page = next((folder / n for n in ("report.html", "report.md") if (folder / n).is_file()), None)
+    if folder.name.startswith("diagnose-") and not (folder / ("report.html" if args.html else "report.txt")).is_file():
+        analysis.write(folder, html=args.html)
+    page = next((folder / n for n in ("report.txt", "report.md") if (folder / n).is_file()), None)
     if page is None:
         raise captures.CaptureError(f"there is no report in {folder}")
-    text = (folder / "report.md").read_text(encoding="utf-8", errors="replace")
-    print(text.split("## Findings")[0].strip())
-    print(f"\nThe full report: {page}")
-    diagnose.open_file(page)
+    print(page.read_text(encoding="utf-8", errors="replace").strip())
+    if args.html and (folder / "report.html").is_file():
+        page = folder / "report.html"
+        diagnose.open_file(page)
+    print(f"\nThis report: {page}")
 
 
 def cmd_troubleshoot(args):
@@ -522,33 +523,23 @@ def admin_ready():
 
 
 def menu():
-    """The simple menu of numbered choices. It is shown when the window cannot be, or when the player prefers it."""
+    """The menu of numbered choices in the terminal."""
     return screens.Menu(main, admin_ready).show()
 
 
 def start():
-    """No command, for example a double click: the window, unless the player prefers the menu or it cannot be shown."""
-    try:
-        from . import webui  # Only here: its web server would slow down every other command.
-        if webui.Api.prefs()["classic_menu"]:
-            return menu()
-        problem = webui.usable()
-        if not problem:
-            if webui.serve():
-                return 0
-            problem = "no browser window appeared"
-    except (ImportError, OSError) as error:
-        problem = f"the window could not be started ({error})"
-    print(f"Showing the simple menu instead: {problem}.")
+    """No command, for example a double click: the menu. Nothing here starts a browser or a web server."""
     return menu()
 
 
 def cmd_menu(args):
+    if args.diagnose:  # The administrator window that the menu's first choice opened.
+        main(["diagnose"])
     menu()
 
 
 def cmd_window(args):
-    from . import webui
+    from . import webui  # Only here: its web server would slow down every other command.
     problem = webui.usable()
     if problem:
         raise ValueError(f"the window cannot be shown: {problem}. Use: palkit menu")
@@ -606,8 +597,9 @@ def build_parser():
             raise argparse.ArgumentTypeError("must be above 0")
         return value
 
-    add("window", cmd_window, "open palkit's window, which a plain start does too")
-    add("menu", cmd_menu, "the simple menu of numbered choices")
+    add("window", cmd_window, "the same jobs on pages in your browser. Optional; nothing else opens it")
+    add("menu", cmd_menu, "the menu of numbered choices, which a plain start shows too").add_argument(
+        "--diagnose", action="store_true", help=argparse.SUPPRESS)
     add("info", cmd_info, "show hardware and game details")
     add("list", cmd_list, "list profiles, settings and their visual cost")
     for name, function, text in (("apply", cmd_apply, "apply a profile or one setting"),
@@ -655,7 +647,7 @@ def build_parser():
     mods.add_argument("--game")
     one = add("diagnose", cmd_diagnose, "record while you play and say what slows the game")
     one.add_argument("--mode", default="standard", choices=[*diagnose.MODES, "custom"],
-                     help="quick (4 min), standard (10 min, default), detailed (20 min) or custom")
+                     help="quick (3 min), standard (5 min, default), detailed (20 min) or custom")
     one.add_argument("--minutes", type=positive, help="stop after this much play, instead of the mode's length")
     one.add_argument("--collect", metavar="LIST", help="what to record besides frames, comma-separated: " +
                      ", ".join(diagnose.COLLECTORS))
@@ -664,13 +656,17 @@ def build_parser():
     one.add_argument("--fps", type=float, help="for --watch: the frame rate to aim for (default: your last goal)")
     one.add_argument("--ticket", default="", help=argparse.SUPPRESS)
     one.add_argument("--no-launch", action="store_true", help="start the game yourself")
-    one.add_argument("--no-open", action="store_true", help="do not open the report afterwards")
+    one.add_argument("--html", action="store_true", help="also write the report as a page with charts, report.html")
+    one.add_argument("--from-menu", action="store_true", help=argparse.SUPPRESS)
     one.add_argument("--key", default="F9", help="stop key on Windows (default F9)")
     again = add("analyze", cmd_analyze, "read a recording again")
     again.add_argument("folder", nargs="?")
     again.add_argument("--stutter-ms", type=positive, help="count a frame this long as a hitch (default: from the "
                        "usual frame, at least 50)")
-    add("results", cmd_results, "list earlier diagnoses, or open one").add_argument("--open", metavar="NAME")
+    again.add_argument("--html", action="store_true", help="also write report.html, with charts")
+    shown = add("results", cmd_results, "list earlier diagnoses, or show one")
+    shown.add_argument("--open", metavar="NAME")
+    shown.add_argument("--html", action="store_true", help="also show it as a page with charts, in your browser")
     add("crashes", cmd_crashes, "read crash reports and logs, group repeats and say what to try").add_argument(
         "--game", help="Palworld's folder, if it is not found automatically")
     add("mods", cmd_mods, "show every mod loader and mod, and how far each gets").add_argument("--game")

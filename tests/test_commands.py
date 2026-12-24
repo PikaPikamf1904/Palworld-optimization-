@@ -2,13 +2,14 @@
 
 import contextlib
 import io
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-import palkit
 import test_autotune
 import test_backup
 from palkit import __main__ as cli
@@ -32,15 +33,39 @@ class StartTest(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60, check=True)
         self.assertEqual(done.stdout.split(), ["False", "False"])
 
-    def test_a_window_that_cannot_load_leaves_the_menu(self):
-        out, loaded = io.StringIO(), vars(palkit).pop("webui", None)
-        if loaded:
-            self.addCleanup(setattr, palkit, "webui", loaded)
-        with mock.patch.dict(sys.modules, {"palkit.webui": None}), mock.patch.object(cli, "menu", return_value=7) as menu, \
-                contextlib.redirect_stdout(out):
-            self.assertEqual(cli.start(), 7)
-        menu.assert_called_once()
-        self.assertIn("simple menu instead", out.getvalue())
+    def test_a_plain_start_and_a_diagnosis_need_no_browser_and_no_web_server(self):
+        code = """
+import os, socket, subprocess, sys
+from unittest import mock
+import palkit.__main__ as cli
+from palkit import analysis, diagnose, menu, recorder
+never = mock.Mock(side_effect=AssertionError("a browser or a server was started"))
+sys.modules["webbrowser"] = mock.Mock(open=never)
+os.startfile = diagnose.open_file = socket.socket.bind = never
+with mock.patch("builtins.input", side_effect=["", "2", "0", "6", "0", "9"]):
+    assert cli.main([]) == 0
+print("http.server" in sys.modules, "palkit.webui" in sys.modules, "palkit.webreport" in sys.modules, never.called)
+"""
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "tests")])}
+        with tempfile.TemporaryDirectory() as home:
+            done = subprocess.run([sys.executable, "-c", code], cwd=home, env={**env, "HOME": home}, capture_output=True,
+                                  text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ""), done.stderr)
+        self.assertEqual(done.stdout.splitlines()[-1].split()[-4:], ["False"] * 4)
+        self.assertIn("  9. Exit", done.stdout)
+
+    def test_the_administrator_window_records_first_and_then_shows_the_menu(self):
+        sent, ran = [], []
+        with mock.patch.object(cli.checks, "may_capture", return_value=False), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(cli.ui, "run_as_admin", side_effect=lambda path, words: sent.append(words) or True):
+            for words in (["diagnose", "--from-menu"], ["diagnose", "--mode", "quick", "--html"]):
+                with self.assertRaises(SystemExit):
+                    cli.main(words)
+        self.assertEqual(sent, ["menu --diagnose", "diagnose --mode quick --key F9 --html"])
+        with mock.patch.object(cli, "cmd_diagnose", side_effect=lambda args: ran.append("diagnose")), \
+                mock.patch.object(cli, "menu", side_effect=lambda: ran.append("menu")):
+            self.assertEqual(cli.main(["menu", "--diagnose"]), 0)
+        self.assertEqual(ran, ["diagnose", "menu"])
 
 
 class TuneTest(Kit):

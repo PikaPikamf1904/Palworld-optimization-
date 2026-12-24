@@ -107,7 +107,7 @@ class FromARecording(unittest.TestCase):
         from test_analysis import Part, record
         with tempfile.TemporaryDirectory() as temp:
             folder = record(Path(temp) / "r", [Part(60, gpu=0.9), Part(1, extra={"hitch_ms": 400}), Part(30)])
-            analysis.write(folder)
+            analysis.write(folder, html=True)
             page = (folder / "report.html").read_text(encoding="utf-8")
         self.assertIn("nothing else showing", page)
         self.assertNotIn("[&#x27;", page)
@@ -118,7 +118,7 @@ class FromARecording(unittest.TestCase):
             for name, started in (("diagnose-20260101-100000", "2026-01-01T10:00:00"),
                                   ("diagnose-20260102-100000", "2026-01-02T10:00:00")):
                 folder = record(Path(temp) / name, [Part(60, gpu=0.9)], status={"started": started, "state": "recorded"})
-                analysis.write(folder)
+                analysis.write(folder, html=True)
             first = (Path(temp) / "diagnose-20260101-100000/report.html").read_text(encoding="utf-8")
             second = (folder / "report.html").read_text(encoding="utf-8")
             self.assertIn("2026-01-01 10:00", second)

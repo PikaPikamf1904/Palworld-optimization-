@@ -76,7 +76,7 @@ class FlowTest(Kit):
     def test_no_recording_asks_for_one(self):
         plan = autotune.propose(30)
         self.assertEqual((plan["state"], plan["steps"]), ("needs-baseline", []))
-        self.assertIn("Record", plan["next"])
+        self.assertIn("Diagnose my game", plan["next"])
         with self.assertRaises(autotune.TuneError):
             autotune.apply_plan(plan["id"])
 
