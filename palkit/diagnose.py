@@ -388,7 +388,7 @@ def compact(path):
             for row in reader:
                 if len(row) >= len(header):
                     writer.writerow([row[i] for i in keep])
-        temp.replace(path)
+        system.swap_in(temp, path)
     except (OSError, csv.Error):
         pass
     finally:

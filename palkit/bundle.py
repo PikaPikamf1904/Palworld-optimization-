@@ -150,7 +150,7 @@ def create(target=None, only=None):
                 archive.writestr(name, data)
                 listed.append({"name": name, "kb": max(1, round(len(data) / 1024)), "what": _about(name)})
             archive.writestr("manifest.txt", _listing(listed))
-        part.replace(target)
+        system.swap_in(part, target)
     finally:
         part.unlink(missing_ok=True)  # Still there only if something failed.
     return target

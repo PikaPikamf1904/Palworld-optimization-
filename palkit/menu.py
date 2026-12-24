@@ -46,8 +46,9 @@ def optimize(menu):
     else:
         text = "Nothing changes before you choose Apply. No setting has a measured FPS result yet."
         if state == "proposed":
-            text = f"A plan for {plan['target_fps']:g} FPS is ready. {plan['next']}"
+            text = plan["next"]
             if plan["steps"]:
+                text = f"A plan for {plan['target_fps']:g} FPS is ready. {text}"
                 items.append(Item("Apply the plan", "Close Palworld first", ["tune", "apply"]))
             items.append(Item("Show the plan", "", ["tune", "show"]))
         elif state == "needs-baseline":
