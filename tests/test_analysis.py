@@ -490,11 +490,13 @@ class Html(Temp):
         folder = record(self.dir / "r", [Part(60, gpu=0.9)], facts=facts, status={"started": nasty})
         analysis.write(folder)
         page = (folder / "report.html").read_text(encoding="utf-8")
-        self.assertNotIn("<script", page)
+        # The page has its own script and a data block, and nothing from outside becomes either.
+        self.assertEqual(page.count("<script"), 2)
         self.assertNotIn("<img", page)
         self.assertNotIn("http://", page.replace("&quot;http://", ""))
         self.assertIn("&lt;img", page)
         self.assertIn("default-src 'none'", page)
+        self.assertNotIn("unsafe", page[:page.index("<style>")])
 
     def test_a_long_recording_keeps_the_page_small(self):
         timeline = [{"t": t, "label": "steady", "median": 30, "max": 40 + t % 9, "ram_available_gb": 2.0}

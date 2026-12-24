@@ -203,10 +203,10 @@ def _valid(found):
         and isinstance(found.get("context"), dict) and isinstance(found.get("id"), str)
 
 
-def folders():
+def folders(root=None):
     """Folders of past diagnoses, newest first."""
     try:
-        found = [p for p in recorder.RESULTS.glob("diagnose-*") if p.is_dir()]
+        found = [p for p in (root or recorder.RESULTS).glob("diagnose-*") if p.is_dir()]
     except OSError:
         return []
 
@@ -217,14 +217,14 @@ def folders():
     return sorted(found, key=order, reverse=True)
 
 
-def sessions():
+def sessions(root=None):
     """Every past diagnosis, newest first, also those that could not be read.
 
     Each: "id", "folder", "when", "state" ("analysed", "not-analysed", "damaged" or "empty"),
     "record" (or None), "headline" and "has_report".
     """
     result = []
-    for folder in folders():
+    for folder in folders(root):
         status = _read(folder / "status.json", 4_000_000) or {}
         report = _read(folder / "report.json")
         entry = {"id": folder.name, "folder": folder, "when": _text(status.get("started"), 40), "record": None,
@@ -251,9 +251,9 @@ def sessions():
     return result
 
 
-def records():
+def records(root=None):
     """The history records of every diagnosis that could be read, newest first."""
-    return [entry["record"] for entry in sessions() if entry["record"] is not None]
+    return [entry["record"] for entry in sessions(root) if entry["record"] is not None]
 
 
 # ---------------------------------------------------------------- comparing
