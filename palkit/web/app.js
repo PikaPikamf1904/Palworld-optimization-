@@ -84,7 +84,9 @@
     return h("a", { class: "button", href: href, target: outside ? "_blank" : null, rel: outside ? "noopener" : null }, label);
   }
   function report(id) { return link("Open report", "/report/" + encodeURIComponent(id), true); }
-  function goTo(page, label, cls) { return button(label, function () { location.hash = page; }, { class: cls, key: "go-" + page }); }
+  // Replaced, not added to the history: a browser lets a page close its own window only while there is one entry.
+  function visit(page) { location.replace("#" + page); }
+  function goTo(page, label, cls) { return button(label, function () { visit(page); }, { class: cls, key: "go-" + page }); }
   function choose(name, options, value) {
     return h("select", { name: name, "data-key": name }, options.map(function (o) {
       return h("option", { value: o[0], selected: String(o[0]) === String(value) }, o[1]);
@@ -128,15 +130,20 @@
   function run(name, args, done, keepPage) {
     var buttons = Array.prototype.slice.call(document.querySelectorAll("button"));
     var was = buttons.map(function (b) { return b.disabled; });
+    var focused = document.activeElement;  // A button loses the focus while it is disabled.
+    function restore() {
+      buttons.forEach(function (b, i) { b.disabled = was[i]; });
+      if (focused && focused.isConnected && document.activeElement === document.body) { focused.focus({ preventScroll: true }); }
+    }
     buttons.forEach(function (b) { b.disabled = true; });
     hideMessage();
     return api(name, args).then(function (data) {
-      buttons.forEach(function (b, i) { b.disabled = was[i]; });
+      restore();
       if (done) { done(data); }
       if (!keepPage) { draw(); }
       return data;
     }, function (error) {
-      buttons.forEach(function (b, i) { b.disabled = was[i]; });
+      restore();
       say(error.message, true);
     });
   }
@@ -239,8 +246,10 @@
       row(button("Make a plan", function () {
         run("propose", { target_fps: Number(fps.value), priority: priority.value,
           floor: floor.value === "" ? null : Number(floor.value) });
-      }, { class: tuning && tuning.state === "proposed" ? "" : "primary" })));
+      }, { class: tuning && ["proposed", "needs-baseline"].indexOf(tuning.state) >= 0 ? "" : "primary" })));
   }
+
+  var PLAN_STATES = { "needs-baseline": "needs a recording first", proposed: "not applied yet", applied: "applied, not judged yet" };
 
   function planCard(plan) {
     var steps = plan.steps.map(function (s) {
@@ -273,7 +282,7 @@
           });
       }, { class: "danger" }));
     }
-    return card("Your plan: " + plan.target_fps + " FPS (" + plan.state + ")",
+    return card("Your plan: " + plan.target_fps + " FPS, " + (PLAN_STATES[plan.state] || plan.state),
       p(plan.headline, "lead"), steps.length ? h("ol", null, steps) : null, list(plan.explain), list(plan.doubts),
       plan.evaluation ? evaluation(plan.evaluation) : null, p("Next: " + plan.next), row(buttons));
   }
@@ -844,7 +853,7 @@
       add(main, [h("h1", null, title), pages[page](data)]);
       if (focused) {
         var again = main.querySelector("[data-key='" + focused.replace(/['\\]/g, "\\$&") + "']");
-        if (again) { again.focus({ preventScroll: true }); }
+        (again || main).focus({ preventScroll: true });  // The button may be gone: stay at this page, not at its start.
       }
       window.scrollTo(0, scroll);
     }, function (error) {
@@ -854,7 +863,9 @@
     });
   }
 
-  PAGES.forEach(function (x) { nav.appendChild(h("a", { href: "#" + x[0] }, x[1])); });
+  PAGES.forEach(function (x) {
+    nav.appendChild(h("a", { href: "#" + x[0], onclick: function (e) { e.preventDefault(); visit(x[0]); } }, x[1]));
+  });
   window.addEventListener("hashchange", function () { hideMessage(); draw(); main.focus({ preventScroll: true }); });
   nav.addEventListener("keydown", function (e) {
     var step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
@@ -892,12 +903,12 @@
   }
   function turn(by) {
     var at = PAGES.map(function (x) { return x[0]; }).indexOf(current);
-    location.hash = PAGES[(at + by + PAGES.length) % PAGES.length][0];
+    visit(PAGES[(at + by + PAGES.length) % PAGES.length][0]);
   }
   function press(number) {
     var el = document.activeElement, open = document.querySelector("dialog[open]");
     if (number === 0) { if (el && el.tagName === "SELECT") { adjust(1); } else if (el && el !== document.body) { el.click(); } else { step(1); } }
-    else if (number === 1) { if (open) { open.close(); } else { location.hash = "overview"; } }
+    else if (number === 1) { if (open) { open.close(); } else { visit("overview"); } }
     else if (number === 4 && !open) { turn(-1); }
     else if (number === 5 && !open) { turn(1); }
     else if (number === 12) { step(-1); }
