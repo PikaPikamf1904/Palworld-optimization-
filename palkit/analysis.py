@@ -31,7 +31,7 @@ RULES = {
     "v-sync": "high: frames sit on a common limit, V-Sync is on and no frame limit of that value is set. medium: "
               "frames jump between 16.7 and 33.3 ms with V-Sync on, or V-Sync explains an even rate but there is no "
               "graphics data. low: they jump that way and the setting is not known.",
-    "memory": "high: under 1.0 GB free and Windows read pages back from disk during slow parts. medium: under 1.0 GB "
+    "memory": "high: under 1.0 GB free and the system read pages back from disk during slow parts. medium: under 1.0 GB "
               "free for a while, or under 1.5 GB with freezes or loading. low: under 1.5 GB without either, or only "
               "for a few seconds.",
     "heat": "high: Windows held the processor under 90% of full speed for 10 s or more. medium: any heat limit, or "
@@ -543,19 +543,19 @@ def _memory_finding(view):
     if game:
         evidence.append(f"The game used {min(game):.1f} to {max(game):.1f} GB.")
     if paging >= 500:
-        evidence.append(f"Windows read {paging:.0f} pages a second back from disk during a slow part.")
+        evidence.append(f"The system read {paging:.0f} pages a second back from disk during a slow part.")
     promised = [(s["commit_used_gb"], s["commit_limit_gb"]) for s in rows
                 if "commit_used_gb" in s and s.get("commit_limit_gb")]
     if promised and max(used / most for used, most in promised) >= 0.9:
         used, most = max(promised, key=lambda pair: pair[0] / pair[1])
-        evidence.append(f"Windows had promised programs {used:.1f} of the {most:.1f} GB it can give. Near that "
+        evidence.append(f"The system had promised programs {used:.1f} of the {most:.1f} GB it can give. Near that "
                         "point programs can close by themselves.")
     big = [p for p in view["big_programs"]
            if p.lower() not in SYSTEM_NAMES and not p.lower().startswith(("palworld", *HOUSEKEEPING, *SECURITY))]
     action = "Close other programs" + (f" (using the most: {', '.join(big[:3])})" if big else " (browsers first)") + \
              " and restart the PC before you play, then run Diagnose again."
     return [_finding("memory", confidence, "Memory is nearly full", evidence,
-                     ["Windows may free memory fast enough that this does no harm.",
+                     ["The system may free memory fast enough that this does no harm.",
                       "The slow parts may come from loading itself."], action)]
 
 
@@ -759,7 +759,7 @@ def _surroundings(by_second, at):
     if free and min(free) < 1.5:
         said.append(f"only {min(free):.1f} GB of memory was free")
     if pages >= 500:
-        said.append(f"Windows read {pages:.0f} pages a second back from disk")
+        said.append(f"the system read {pages:.0f} pages a second back from disk")
     if busy >= 60:
         said.append(f"the drive was {busy:.0f}% busy")
     if heat < 100:
