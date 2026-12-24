@@ -15,7 +15,7 @@
 local core = {}
 
 core.RUNTIME = "0.1.0"
-core.MODULES = { "profiler", "far-sources", "gc-pacing", "stream-pacing" }
+core.MODULES = { "profiler", "far-sources", "gc-pacing", "stream-pacing", "live-settings" }
 
 local POLL_MS = 500
 local WAIT_SECONDS = 0.02 -- the longest a turn waits for the async side to leave
