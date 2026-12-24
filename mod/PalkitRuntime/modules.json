@@ -5,6 +5,10 @@
     "PalServer-Win64-Shipping-Cmd.exe": 148882944,
     "PalServer-Win64-Shipping.exe": 148886016
   },
+  "game_headers": {
+    "PalServer-Win64-Shipping-Cmd.exe": {"time_stamp": 1797317760, "image_size": 154845184, "checksum": 148916851},
+    "PalServer-Win64-Shipping.exe": {"time_stamp": 1797317760, "image_size": 154849280, "checksum": 148888181}
+  },
   "modules": [
     {
       "id": "profiler",

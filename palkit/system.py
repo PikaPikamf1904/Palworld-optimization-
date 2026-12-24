@@ -218,7 +218,10 @@ def ini_fingerprint(path):
         if line.startswith("["):
             section = line
         elif line and line[0] not in ";#":
-            items.add(section + line)
+            key, equals, value = line.partition("=")
+            with contextlib.suppress(ValueError):  # The game writes 0.5 back as 0.500000. That is no change.
+                value = f"{float(value):g}"
+            items.add(section + key + equals + value)
     return hashlib.sha256("\n".join(sorted(items)).encode()).hexdigest()[:12]
 
 

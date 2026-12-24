@@ -16,6 +16,15 @@ $ErrorActionPreference = 'Stop'
 if (-not $OutputFolder) { $OutputFolder = $PSScriptRoot }
 if (-not $SavedPath) { $SavedPath = Join-Path $env:LOCALAPPDATA 'Pal\Saved' }
 
+# Get-FileHash is missing when Windows PowerShell is started from PowerShell 7, so .NET does it.
+function Get-Sha256 {
+    param([string]$File)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::Open($File, 'Open', 'Read', 'ReadWrite')
+    try { return ([System.BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '') }
+    finally { $stream.Dispose(); $sha.Dispose() }
+}
+
 function Test-GameOpen { [bool](Get-Process -Name 'Palworld-Win64-Shipping' -ErrorAction SilentlyContinue) }
 
 function Wait-GameClosed {
@@ -41,7 +50,7 @@ function Copy-World([System.IO.DirectoryInfo]$World, [string]$Target) {
         $folder = if ($file.Directory.Name -eq 'Players') { Join-Path $Target 'Players' } else { $Target }
         $copy = Join-Path $folder $file.Name
         Copy-Item -LiteralPath $file.FullName -Destination $copy
-        if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+        if ((Get-Sha256 -File $copy) -ne (Get-Sha256 -File $file.FullName)) {
             throw "Copying $($file.Name) failed. Close the game and try again."
         }
     }

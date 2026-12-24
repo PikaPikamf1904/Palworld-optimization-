@@ -25,6 +25,7 @@ try:
         crashes,
         diagnose,
         facts,
+        live,
         modules,
         profiles,
         recorder,
@@ -33,6 +34,7 @@ try:
         system,
         ui,
     )
+    from . import commands as tuning
     from . import menu as screens
 except (ImportError, SyntaxError, AttributeError) as error:
     sys.exit(f"Error: this copy of palkit is incomplete or damaged. Extract the whole package again. ({error})")
@@ -73,6 +75,8 @@ def undo(ini, cvars=None):
         print("Nothing to undo: no palkit settings are on record.")
     else:
         kept = profiles.remove(ini, cvars)
+        if cvars is None:
+            tuning.autotune.end_open()
         print("Undone." if not kept else f"Undone, except values you changed by hand: {', '.join(kept)}")
     say_leftovers(ini)
 
@@ -346,6 +350,8 @@ def diagnose_words(args):
         words += ["--collect", args.collect]
     if args.ticket:
         words += ["--ticket", args.ticket]
+    if args.watch:
+        words += ["--watch", args.watch] + (["--fps", str(args.fps)] if args.fps is not None else [])
     words += [flag for flag, on in (("--no-launch", args.no_launch), ("--no-open", args.no_open)) if on]
     return words
 
@@ -356,13 +362,16 @@ def cmd_diagnose(args):
     diagnose.plan(mode, args.minutes, collectors)  # Say what is wrong with the choice before asking for anything.
     if args.ticket and not re.fullmatch(r"[A-Za-z0-9-]{1,64}", args.ticket):
         raise diagnose.DiagnoseError("a ticket is letters, digits and '-'")
+    watcher = live.observer(args.watch, args.fps) if args.watch else None
+    if watcher and watcher.note:
+        print(f"{watcher.note} palkit recommends instead.")
     if not checks.may_capture():
         print("Recording frames needs administrator rights. Windows asks now; the diagnosis goes on in the new window.")
         if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd", subprocess.list2cmdline(diagnose_words(args))):
             sys.exit(0)
     with system.only_one():  # Not around the lines above: the new window needs the lock.
         diagnose.run(args.minutes, not args.no_launch, args.key, not args.no_open, mode=mode, collectors=collectors,
-                     ticket=args.ticket)
+                     ticket=args.ticket, observer=watcher)
 
 
 def results_folder(name):
@@ -501,6 +510,9 @@ def cmd_crashes(args):
 
 
 def admin_ready():
+    watcher = live.observer(args.watch, args.fps) if args.watch else None
+    if watcher and watcher.note:
+        print(f"{watcher.note} palkit recommends instead.")
     if not checks.may_capture():
         print("Recording frames needs administrator rights. Windows will ask, then choose this again in the new window.")
         if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd"):
@@ -615,6 +627,9 @@ def build_parser():
     one.add_argument("--minutes", type=positive, help="stop after this much play, instead of the mode's length")
     one.add_argument("--collect", metavar="LIST", help="what to record besides frames, comma-separated: " +
                      ", ".join(diagnose.COLLECTORS))
+    one.add_argument("--watch", choices=("observe", "recommend", "adapt"),
+                     help="watch the limit while you play. adapt changes settings only where that was tested")
+    one.add_argument("--fps", type=float, help="for --watch: the frame rate to aim for (default: your last goal)")
     one.add_argument("--ticket", default="", help=argparse.SUPPRESS)
     one.add_argument("--no-launch", action="store_true", help="start the game yourself")
     one.add_argument("--no-open", action="store_true", help="do not open the report afterwards")
@@ -660,6 +675,7 @@ def build_parser():
     ammo_check = add("ammo-check", cmd_ammo_check, "judge the .zip made by Test-PalAmmo, or a COPY of a world folder")
     ammo_check.add_argument("path")
     ammo_check.add_argument("--shots", type=positive, default=10)
+    tuning.add_to(add)
     server = add("server", cmd_server, "sample a dedicated server through its REST API")
     server.add_argument("--url", default="http://127.0.0.1:8212")
     server.add_argument("--seconds", type=positive, default=60)
@@ -673,6 +689,7 @@ def main(argv=None):
         if args.command is None:
             return menu()
         changes_settings = args.function in (cmd_apply, cmd_remove, cmd_restore, cmd_uninstall, cmd_modules, cmd_session,
+                                             tuning.cmd_tune, tuning.cmd_saves,
                                              cmd_set_aside, cmd_put_back)
         with system.only_one() if changes_settings else contextlib.nullcontext():
             args.function(args)

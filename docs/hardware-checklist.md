@@ -12,7 +12,7 @@ Nothing in this list has been done yet. Do the parts in order; each one decides 
 | 2 | Menu > **Diagnose my game**, 10 minutes of normal play | First real run of Diagnose; it also records the program's exact size | It starts and stops by itself, you hear the sounds, and `report.html` opens |
 | 3 | Close the game, move `dwmapi.dll` to the Desktop, test ammo and jumping in an old and a new world | Finds out whether the loader causes them. Moving it back undoes this. | A clear yes or no |
 | 4 | Diagnose at one busy base, without teleporting: FSR off, then on, twice each | The graphics chip was the limit in both earlier recordings | Compare steady play only |
-| 5 | `palkit session travel --arms vanilla,low-end` (about an hour) | Only this can show that a profile helps | A report in `results` |
+| 5 | `palkit session travel --arms vanilla,potato` (about an hour) | Only this can show that a profile helps | A report in `results` |
 
 ## Steam Machine (SteamOS)
 

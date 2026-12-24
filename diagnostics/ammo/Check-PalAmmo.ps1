@@ -24,6 +24,15 @@ $AppId = '1623730'
 # Windows PowerShell 5.1 can leave $PSScriptRoot empty inside param().
 if (-not $OutputFolder) { $OutputFolder = $PSScriptRoot }
 
+# Get-FileHash is missing when Windows PowerShell is started from PowerShell 7, so .NET does it.
+function Get-Sha256 {
+    param([string]$File)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::Open($File, 'Open', 'Read', 'ReadWrite')
+    try { return ([System.BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '') }
+    finally { $stream.Dispose(); $sha.Dispose() }
+}
+
 function Read-Report([string]$Path) {
     $facts = [ordered]@{}
     foreach ($line in Get-Content -LiteralPath $Path) {
@@ -83,7 +92,7 @@ if (Test-Path -LiteralPath $manifest) {
     }
 }
 $exe = Join-Path $GamePath 'Pal/Binaries/Win64/Palworld-Win64-Shipping.exe'
-if (Test-Path -LiteralPath $exe) { $facts['exe.sha256'] = (Get-FileHash -LiteralPath $exe).Hash.Substring(0, 16) }
+if (Test-Path -LiteralPath $exe) { $facts['exe.sha256'] = (Get-Sha256 -File $exe).Substring(0, 16) }
 
 # Anything a mod loader could use. An unmodded game has none of these.
 $suspects = @()
