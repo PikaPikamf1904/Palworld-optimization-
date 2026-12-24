@@ -4,6 +4,7 @@ import contextlib
 import errno
 import io
 import json
+import os
 import shutil
 import tempfile
 import types
@@ -351,6 +352,126 @@ class Watching(Temp):
             watch = diagnose.Watch(self.dir / "watch.csv", detail=True)
         watch.close()
         self.assertIn("memory details", watch.problems[0])
+
+
+class Inventory(Temp):
+    def setUp(self):
+        super().setUp()
+        self.game = self.dir / "steamapps/common/Palworld"
+        self.win = self.game / "Pal/Binaries/Win64"
+        self.put("Pal/Binaries/Win64/Palworld-Win64-Shipping.exe", age=10)
+        for target, value in (("game_running", False),):
+            patcher = mock.patch.object(system, target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def put(self, relative, text="x", age=1):
+        path = self.game / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        stamp = 1_700_000_000 - age * 86400
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def loader(self, age=1):
+        self.put("Pal/Binaries/Win64/dwmapi.dll", age=age)
+        self.put("Pal/Binaries/Win64/ue4ss/UE4SS.dll", age=age)
+        self.put("Pal/Binaries/Win64/ue4ss/Mods/mods.txt", "Cheat : 1\nOff : 0\n")
+        self.put("Pal/Binaries/Win64/ue4ss/Mods/Cheat/Scripts/main.lua")
+        self.put("Pal/Binaries/Win64/ue4ss/Mods/Off/Scripts/main.lua")
+
+    def named(self):
+        return {item["name"]: item for item in facts.states(self.game)["items"]}
+
+    def test_a_clean_game_has_nothing(self):
+        self.assertEqual(facts.states(self.game), {"items": [], "problems": []})
+        self.assertEqual(facts.can_set_aside(self.game), [])
+
+    def test_installed_enabled_loaded_and_active_are_told_apart(self):
+        self.loader()
+        items = self.named()
+        self.assertEqual([items["Cheat"][s] for s in facts.STAGES], [True, True, True, None, None])
+        self.assertEqual(items["Off"]["enabled"], False)
+        self.assertIsNone(items["UE4SS (mod loader)"]["active"])
+        log = self.put("Pal/Binaries/Win64/ue4ss/UE4SS.log", "UE4SS - v3.0.1\nStarting Lua mod 'Cheat'\n", age=0)
+        items = self.named()
+        self.assertEqual((items["Cheat"]["loaded"], items["Off"]["loaded"], items["UE4SS (mod loader)"]["active"]),
+                         (True, False, True))
+        os.utime(log, (1_600_000_000,) * 2)  # Before the game's last update: it was loaded once, not seen since.
+        self.assertEqual(self.named()["UE4SS (mod loader)"]["active"], None)
+
+    def test_leftovers_duplicates_and_files_from_before_an_update(self):
+        self.put("Pal/Binaries/Win64/Mods/Old/Scripts/main.lua")
+        found = facts.states(self.game)
+        self.assertIn("leftovers", " ".join(found["problems"]))
+        self.assertEqual(found["items"][0]["loaded"], False)
+        self.loader(age=30)
+        self.put("Pal/Binaries/Win64/xinput1_3.dll", age=30)
+        self.put("Pal/Binaries/Win64/Mods/Cheat/Scripts/main.lua")
+        text = facts.states_text(facts.states(self.game))
+        for word in ("two places", "Both dwmapi.dll", "before the last game update"):
+            self.assertIn(word, text)
+
+    def test_set_aside_moves_and_put_back_restores_exactly(self):
+        self.loader()
+        before = sorted(p.relative_to(self.game).as_posix() for p in self.game.rglob("*") if p.is_file())
+        offered = {item["id"] for item in facts.can_set_aside(self.game)}
+        self.assertEqual(offered, {"loader", "mod:ue4ss/Mods/Cheat", "mod:ue4ss/Mods/Off"})
+        record = facts.set_aside(self.game, "loader")
+        self.assertFalse((self.win / "dwmapi.dll").exists())
+        self.assertTrue((self.game / facts.ASIDE / record["record"] / "files/Pal/Binaries/Win64/dwmapi.dll").is_file())
+        mod = facts.set_aside(self.game, "mod:ue4ss/Mods/Cheat")
+        self.assertEqual(len(facts.set_aside_list(self.game)), 2)
+        for one in (record, mod):
+            self.assertEqual(facts.put_back(self.game, one["record"]), [])
+        after = sorted(p.relative_to(self.game).as_posix() for p in self.game.rglob("*")
+                       if p.is_file() and facts.ASIDE not in p.parts)
+        self.assertEqual(after, before)
+        self.assertEqual(facts.set_aside_list(self.game), [])
+
+    def test_set_aside_refuses_a_running_game_game_files_and_unknown_names(self):
+        self.loader()
+        for key in ("proxy:Palworld-Win64-Shipping.exe", "../..", "mod:ue4ss/Mods/Nope", "pak:Pal-Windows.pak"):
+            with self.assertRaises(ValueError):
+                facts.set_aside(self.game, key)
+        with mock.patch.object(system, "game_running", return_value=True), self.assertRaisesRegex(RuntimeError, "close"):
+            facts.set_aside(self.game, "loader")
+        self.assertTrue((self.win / "dwmapi.dll").is_file())
+
+    def test_put_back_never_overwrites(self):
+        self.loader()
+        record = facts.set_aside(self.game, "loader")
+        self.put("Pal/Binaries/Win64/dwmapi.dll", "new one")
+        left = facts.put_back(self.game, record["record"])
+        self.assertIn("something is there again", left[0])
+        self.assertEqual((self.win / "dwmapi.dll").read_text(), "new one")
+        self.assertEqual(len(facts.set_aside_list(self.game)), 1)  # The old copy is still recorded.
+
+    def test_a_record_cannot_send_a_file_outside_the_game(self):
+        self.loader()
+        record = facts.set_aside(self.game, "loader")
+        store = self.game / facts.ASIDE / record["record"]
+        data = json.loads((store / "record.json").read_text())
+        data["moved"] = ["../../../escape.dll"]
+        (store / "record.json").write_text(json.dumps(data))
+        self.assertIn("not a place inside", facts.put_back(self.game, record["record"])[0])
+        self.assertFalse((self.dir / "escape.dll").exists())
+
+    def test_a_move_that_fails_leaves_nothing_half_moved(self):
+        self.loader()
+        self.put("Pal/Binaries/Win64/xinput1_3.dll")
+        real = os.rename
+
+        def rename(source, target):
+            if str(source).endswith("xinput1_3.dll"):
+                raise PermissionError("in use")
+            real(source, target)
+
+        with mock.patch.object(os, "rename", rename), mock.patch.object(os, "replace", real), \
+                self.assertRaisesRegex(RuntimeError, "could not move"):
+            facts.set_aside(self.game, "loader")
+        self.assertTrue((self.win / "dwmapi.dll").is_file())
+        self.assertEqual(facts.set_aside_list(self.game), [])
 
 
 class Menu(Temp):
