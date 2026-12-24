@@ -269,12 +269,11 @@ function core.boot(boot)
                 local interval = m.def.interval
                 if type(interval) == "function" then
                     local fine, answer = call(m, interval)
-                    if fine and type(answer) == "number" then
-                        interval = answer
-                    else
-                        if ok then ok, problem = false, fine and "no interval" or answer end
-                        interval = 5
-                    end
+                    if fine then interval = answer elseif ok then ok, problem = false, answer end
+                end
+                if type(interval) ~= "number" then -- Also a module without one: its fault, not the core's.
+                    if ok then ok, problem = false, "no interval" end
+                    interval = 5
                 end
                 m.next_due = now + interval
                 if not ok then

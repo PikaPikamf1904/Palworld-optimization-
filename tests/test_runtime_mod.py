@@ -593,6 +593,23 @@ game.result("actors", game.cvars["s.LevelStreamingActorsUpdateTimeLimit"])
                 else:
                     self.assertIn("boom at " + where, why)
 
+    def test_a_module_without_an_interval_fails_alone(self):
+        bare = BOOM.replace('interval = function(ctx) if ctx.opts.where == "interval" then error("boom at interval") end '
+                            'return 1 end,', "").replace("step = function", "step = function(ctx) end, unused = function")
+        self.assertNotIn("interval = function", bare)
+        scenario = settings("zz-boom=on", "profiler=on", "stream-pacing=on", "stream-pacing.when=always") + """
+game.start()
+game.run(60)
+game.result("cvar", game.cvars["s.AsyncLoadingTimeLimit"])
+game.result("actors", game.cvars["s.LevelStreamingActorsUpdateTimeLimit"])
+"""
+        events, results, _ = self.play(scenario, extra={"zz-boom": bare})
+        self.assertEqual(self.of(events, "module", "core"), [], "the error stays in its module")
+        self.assertEqual(self.states(events, "zz-boom"), ["on", "failed"])
+        self.assertEqual(self.of(events, "module", "zz-boom")[-1]["why"], "no interval")
+        self.assertEqual((results["cvar"], results["actors"]), ("5.0", "3.0"))
+        self.assertEqual(self.states(events, "stream-pacing"), ["on"])
+
     def test_a_console_variable_that_does_not_take_fails_the_module_and_restores(self):
         scenario = settings("stream-pacing=on", "stream-pacing.when=always") \
             + 'game.ignored["%s"] = true game.start() game.run(60) ' % PRIORITY \
