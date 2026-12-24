@@ -33,6 +33,7 @@ try:
         system,
         ui,
     )
+    from . import commands as tuning
     from . import menu as screens
 except (ImportError, SyntaxError, AttributeError) as error:
     sys.exit(f"Error: this copy of palkit is incomplete or damaged. Extract the whole package again. ({error})")
@@ -73,6 +74,8 @@ def undo(ini, cvars=None):
         print("Nothing to undo: no palkit settings are on record.")
     else:
         kept = profiles.remove(ini, cvars)
+        if cvars is None:
+            tuning.autotune.end_open()
         print("Undone." if not kept else f"Undone, except values you changed by hand: {', '.join(kept)}")
     say_leftovers(ini)
 
@@ -568,6 +571,7 @@ def build_parser():
     ammo_check = add("ammo-check", cmd_ammo_check, "judge the .zip made by Test-PalAmmo, or a COPY of a world folder")
     ammo_check.add_argument("path")
     ammo_check.add_argument("--shots", type=positive, default=10)
+    tuning.add_to(add)
     server = add("server", cmd_server, "sample a dedicated server through its REST API")
     server.add_argument("--url", default="http://127.0.0.1:8212")
     server.add_argument("--seconds", type=positive, default=60)
@@ -580,7 +584,8 @@ def main(argv=None):
     try:
         if args.command is None:
             return menu()
-        changes_settings = args.function in (cmd_apply, cmd_remove, cmd_restore, cmd_uninstall, cmd_modules, cmd_session)
+        changes_settings = args.function in (cmd_apply, cmd_remove, cmd_restore, cmd_uninstall, cmd_modules, cmd_session,
+                                             tuning.cmd_tune, tuning.cmd_saves)
         with system.only_one() if changes_settings else contextlib.nullcontext():
             args.function(args)
     except (KeyboardInterrupt, EOFError):

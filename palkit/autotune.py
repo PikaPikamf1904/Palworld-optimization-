@@ -474,13 +474,18 @@ def restore():
     """Take out everything palkit wrote into Engine.ini. An open tuning ends with it."""
     _closed()
     kept = profiles.remove(_ini())
+    end_open()
+    return {"kept": kept}
+
+
+def end_open():
+    """Close an open tuning after its settings were taken out in another way."""
     try:
         data = _load()
     except TuneError:
-        return {"kept": kept}
+        return
     if data["plan"] and data["plan"]["state"] == "applied":
         _finish(data, data["plan"], "undone")
-    return {"kept": kept}
 
 
 def save_custom(name, title, values):
