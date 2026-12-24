@@ -12,7 +12,7 @@ import statistics
 import time
 from pathlib import Path
 
-from . import analysis, captures, modules, profiles, recorder, stats, system, tuner
+from . import analysis, autotune, captures, modules, pressure, profiles, recorder, stats, tuner
 
 MODES = {"observe": "Only watch and note what the limit is.",
          "recommend": "Watch, and say what would help from the next start on.",
@@ -154,7 +154,8 @@ def live_steps(settings, game):
 class ModApplier:
     """Hands values to the runtime mod's live-settings module. Refuses wherever that module may not run.
 
-    The user turns the module on beforehand, with the game closed. This only changes its options.
+    The user turns the module on beforehand, with the game closed. This only changes its options. The recording that
+    this belongs to already keeps other palkit windows out.
     """
 
     def __init__(self, where):
@@ -178,13 +179,11 @@ class ModApplier:
 
     def set(self, values):
         self.used |= set(values)
-        with system.only_one():
-            modules.set_options(self.where, MODULE, dict(values))
+        modules.set_options(self.where, MODULE, dict(values))
 
     def close(self):
         if self.used:  # Without its options the module puts the game's own values back.
-            with system.only_one():
-                modules.set_options(self.where, MODULE, dict.fromkeys(self.used))
+            modules.set_options(self.where, MODULE, dict.fromkeys(self.used))
 
 
 class Live:
@@ -293,19 +292,26 @@ class Live:
             self._write({}, "ended", str(reason))
 
 
-def observer(mode, target_fps, priority="balanced", floor=None):
-    """A ready observer for diagnose.run() on this PC."""
-    from . import autotune
-    config, where = profiles.load_config(), None
-    settings = [i for i in profiles.resolve(config, autotune.SOURCE.get(priority, "performance"))]
+def observer(mode, target_fps=None, priority=None, floor=None):
+    """A ready observer for diagnose.run() on this PC. Without a goal, the last one chosen in AutoTune is used."""
+    choice = {}
+    if target_fps is None:
+        try:
+            choice = autotune._load()["choice"] or {}
+        except autotune.TuneError:
+            pass
+        target_fps = choice.get("target_fps", 0 if mode == "observe" else 30)
+        floor = choice.get("floor") if floor is None else floor
+    priority = priority or choice.get("priority", "balanced")
+    where, game = None, autotune._game()
+    try:
+        settings, _, _ = autotune.candidates(profiles.load_config(), priority, game)
+    except autotune.TuneError:  # The game's folder was not found. Watching still works.
+        settings = []
     if mode == "adapt":
         try:
             where = modules.target()
         except (OSError, RuntimeError):
             pass
-    try:
-        from . import pressure
-        monitor = pressure.Monitor()
-    except ImportError:
-        monitor = None
-    return Live(mode, target_fps, priority, floor, settings, autotune._game(), ModApplier(where) if mode == "adapt" else None, monitor)
+    return Live(mode, target_fps, priority, floor, settings, game, ModApplier(where) if mode == "adapt" else None,
+                pressure.Monitor())

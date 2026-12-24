@@ -155,6 +155,15 @@ class LiveTest(Temp):
             with self.assertRaises(ValueError):
                 live.Live(*bad)
 
+    def test_the_ready_observer_without_a_game(self):
+        for mode in live.MODES:
+            with mock.patch.object(live.autotune.system, "config_dir", lambda *_: None), \
+                    mock.patch.object(profiles, "USER", self.dir), \
+                    mock.patch.object(live.modules, "target", side_effect=live.modules.ModuleError("none")):
+                watcher = live.observer(mode)
+            self.assertEqual(watcher.target, 0 if mode == "observe" else 30)
+            self.assertEqual(bool(watcher.note), mode == "adapt")
+
     def test_a_look_is_cheap(self):
         """At 120 FPS the whole watcher must stay far below one percent of one core."""
         watcher = live.Live("recommend", 120)

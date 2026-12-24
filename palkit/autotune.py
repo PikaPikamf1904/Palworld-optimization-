@@ -272,13 +272,7 @@ def propose(target_fps, priority="balanced", floor=None):
     plan["baseline"] = [_slim(r) for r in same]
     limit, need = baseline[0]["limit"], _need(same, target)
     plan["limit"] = limit
-    applied, by_hand = _applied(), _by_hand()
-    candidates = {item["id"]: item for item in profiles.resolve(config, "vanilla-plus")}
-    candidates.update({item["id"]: item for item in profiles.resolve(config, SOURCE[priority])})
-    own = [i for i in candidates.values() if i["cvar"].lower() in by_hand]
-    free = [i for i in candidates.values() if i not in own
-            and not (i["cvar"] in applied and not _cheaper(i, applied[i["cvar"]]))]
-    use, skipped = profiles.fitting(free, game)
+    use, skipped, own = candidates(config, priority, game)
     plan["steps"], plan["explain"] = tuner.plan_steps(limit, need, target, priority, floor, use, game,
                                                        hardware.is_nvidia(_hardware()))
     if own:
@@ -300,6 +294,17 @@ def propose(target_fps, priority="balanced", floor=None):
     data.update(choice={"target_fps": target, "priority": priority, "floor": floor}, plan=plan)
     _save(data)
     return _shown(plan, game)
+
+
+def candidates(config, priority, game):
+    """(settings worth trying, [(setting, why not)], settings the user chose in Engine.ini). None is applied already."""
+    applied, by_hand = _applied(), _by_hand()
+    found = {item["id"]: item for item in profiles.resolve(config, "vanilla-plus")}
+    found.update({item["id"]: item for item in profiles.resolve(config, SOURCE[priority])})
+    own = [i for i in found.values() if i["cvar"].lower() in by_hand]
+    free = [i for i in found.values() if i not in own
+            and not (i["cvar"] in applied and not _cheaper(i, applied[i["cvar"]]))]
+    return *profiles.fitting(free, game), own
 
 
 def _median(records, metric):

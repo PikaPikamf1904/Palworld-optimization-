@@ -107,6 +107,24 @@ Shapes:
 - **evaluation**: `verdict` (`better`, `worse`, `no-difference`, `cannot-tell`), `sure` (`tested`, `suggested`,
   `none`), `rows` (`metric`, `before`, `after`, `change_pct`, `verdict`), `doubts`, `advice` (`keep`, `undo`, `repeat`).
 
+`propose` refuses while a plan is applied. `evaluate` adds `suspects` (titles) when it got worse, and `target_met`.
+`undo` returns `kept` (values the user changed by hand) and `menu` (what to put back in the game's menu).
+`apply_profile` and each **profile** list `skipped`: `id`, `title` and `why` a line is left out.
+
+## Save backups
+
+`backup.everything()` lists them (`name`, `when`, `label`, `complete`, `files`, `mb`, `accounts`, `worlds`).
+`backup.backup(label="")` *, `relabel(folder, label)` *, `verify(folder)`, `old(keep)`, `delete(names)` *,
+`restore(name, confirmed)` *, `leftovers()`. `delete` and `restore` are called only after the user confirmed that exact
+backup. Restoring renames the present saves and never deletes them.
+
+## The live watcher
+
+`palkit diagnose --watch observe|recommend|adapt --fps N` makes `live.observer(...)` the observer. It writes `live.json`
+into the recording's folder every 4 seconds: `asked`, `mode` (what it really does), `note` (why that differs),
+`state` (`running`, `ended`), `now` (`fps`, `p95_ms`, `gpu_busy_pct`, `limit`, `decision`, `why`), `events` and `summary`
+(`limits_pct`, `over_budget_pct`, `in_use`, `next_start`: steps for the next start).
+
 ## Runtime mod additions
 
 - A module may set `live_options = true`: when only its options change, it is not restarted. `ctx.opts` is replaced
