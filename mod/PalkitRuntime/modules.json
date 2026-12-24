@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "runtime": "0.1.0",
+  "game_files": {
+    "PalServer-Win64-Shipping-Cmd.exe": 148882944,
+    "PalServer-Win64-Shipping.exe": 148886016
+  },
+  "modules": [
+    {
+      "id": "profiler",
+      "title": "Profiler",
+      "description": "Measures tick rate, waiting time on the game thread, players, loaded map areas and live streaming settings. Changes nothing.",
+      "kind": "profiler",
+      "sides": ["client", "listen", "server"],
+      "experimental": true,
+      "risk": "At level high, each object count stops the game thread for about 0.1 s on a large world, every 30 s.",
+      "evidence": "Ran at all three levels in the simulated game; at level high in the Windows v1.1.1 dedicated server under Wine with no players. Never run on a player's game.",
+      "options": {
+        "level": {
+          "type": "choice",
+          "default": "low",
+          "choices": ["low", "normal", "high"],
+          "help": "low: a few numbers every 30 s. normal: more, every 10 s. high: every 5 s, plus one object count every 30 s."
+        }
+      }
+    },
+    {
+      "id": "far-sources",
+      "title": "No distant scenery around bases",
+      "description": "Stops each base's Pal Box from keeping distant-scenery map cells loaded on a dedicated server.",
+      "kind": "optimization",
+      "sides": ["server"],
+      "experimental": true,
+      "risk": "What players see or miss near a base has not been checked.",
+      "evidence": "Switched 28 sources off and back on in the Windows v1.1.1 server under Wine; its speed benefit with this script is not measured.",
+      "options": {}
+    },
+    {
+      "id": "gc-pacing",
+      "title": "Fewer memory clean-up pauses",
+      "description": "While players are connected, spaces out the engine's memory clean-up (each one is a short stop). With nobody there, the game's own interval is used.",
+      "kind": "optimization",
+      "sides": ["server", "listen"],
+      "experimental": true,
+      "risk": "Uses more memory between clean-ups, and each pause may be somewhat longer. Do not use where memory is short.",
+      "evidence": "In the Windows v1.1.1 server under Wine, changing this interval changed how often clean-ups happened, and the module set and restored it. Never tried with players.",
+      "options": {
+        "busy-interval": {"type": "number", "default": 60, "min": 30, "max": 120, "help": "Seconds between clean-ups while players are connected. The game uses 30."},
+        "calm-seconds": {"type": "number", "default": 120, "min": 30, "max": 600, "help": "After many map areas load at once, use the game's interval for this long."},
+        "load-levels": {"type": "number", "default": 20, "min": 5, "max": 1000, "help": "How many new map areas within 5 s count as many."},
+        "when": {"type": "choice", "default": "players", "choices": ["players", "always"], "help": "players: only while somebody is connected. always: also in an empty world (for testing)."}
+      }
+    },
+    {
+      "id": "stream-pacing",
+      "title": "Smoother map loading",
+      "description": "Gives map loading less time per frame in normal play, and the usual time for a short while after a teleport or fast travel.",
+      "kind": "optimization",
+      "sides": ["client", "listen", "server"],
+      "experimental": true,
+      "risk": "Nearby objects may appear later, and fast flight could outrun loading.",
+      "evidence": "Set and restored the two settings in the Windows v1.1.1 server under Wine with no players. No effect on a player's game measured; teleport detection never tried with a real player.",
+      "options": {
+        "actor-ms": {"type": "number", "default": 3, "min": 1, "max": 15, "help": "Milliseconds a frame for adding map objects in normal play. The game uses 5."},
+        "priority-ms": {"type": "number", "default": 5, "min": 1, "max": 40, "help": "Extra milliseconds a frame for urgent loading in normal play. The game uses 15."},
+        "burst-actor-ms": {"type": "number", "default": 5, "min": 1, "max": 20, "help": "The same as actor-ms, just after a teleport."},
+        "burst-priority-ms": {"type": "number", "default": 15, "min": 1, "max": 60, "help": "The same as priority-ms, just after a teleport."},
+        "jump-meters": {"type": "number", "default": 150, "min": 30, "max": 5000, "help": "A move this far within a second counts as a teleport."},
+        "burst-seconds": {"type": "number", "default": 20, "min": 5, "max": 120, "help": "How long the larger values are used after a teleport."},
+        "when": {"type": "choice", "default": "players", "choices": ["players", "always"], "help": "players: only while somebody is there. always: also in an empty world (for testing)."}
+      }
+    }
+  ]
+}

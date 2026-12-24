@@ -83,8 +83,14 @@ v1.1.1 server under Wine, with UE4SS 3.0.1 and the synthetic world, it switched 
 sources, and `off.txt` switched all 28 back on while the server kept running. That run also showed
 two faults the fake-game test had missed: UE4SS 3.0.1 returned garbage for the version text, so the
 mod now compares the size of the server program, and it names the folder `scripts` in lower case.
-An earlier draft crashed the server at start (access violation). The cause was not found; the
-current version did not crash in 3 short runs.
+An earlier draft crashed the server at start (access violation). Tried again on 2026-12-24: the first
+committed draft did not crash in 3 starts (it read rubbish for the version text). Calling that version
+function in the first second, with the placeholder world found then, crashed 3 of 3 starts (reading
+`0x208`); after 10 s it did not crash but returned rubbish. That is not the original error address, so
+the original cause is **not found**. The runtime never calls it and waits until a world has run 30 s.
+
+The same module is now part of `mod/PalkitRuntime/` (`docs/runtime-mod.md`). The prototype folder has
+not been removed yet.
 
 **Do not use it yet.** The effect on a client is unknown and nothing here shows an FPS gain. Nobody has looked at a base with a player while it is on. Distant-scenery
 cells hold hundreds of actors; which ones, and whether anything a player needs is among them, is
@@ -107,6 +113,19 @@ game version.
 
 **Order of work:** Unreal Insights or ETW trace on a real client, then one named hot spot, then
 vanilla / UE4SS-alone / UE4SS-plus-mod runs. Without that trace, a C++ mod has no target.
+
+## Shader and PSO settings
+
+A PSO (pipeline state object) is a compiled recipe for how the graphics card draws something. Building
+one during play can cause a short freeze.
+
+- Read in the **Windows server program** (**Runtime**). A server draws nothing, and the game you play may differ.
+- `r.PSOPrecaching` reads 0. `r.PSOPrecache.Components` reads 1.
+- `r.ShaderPipelineCache.Enabled` reads 1, `StartupMode` 1, `BatchSize` 50, `BatchTime` 16, `AutoSaveTime` 30.
+- `D3D12.PSO.DiskCache` and its variants read 0. A variable that does not exist also reads 0, so this proves nothing.
+- Nothing was found that a script could do about it that a setting cannot. No shader module was made.
+- To learn more, read the same variables in the game itself with the profiler's approach, then compare freezes
+  on a real laptop (**Untested**).
 
 ## Memory safety
 

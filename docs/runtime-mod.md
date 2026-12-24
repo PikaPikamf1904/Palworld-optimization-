@@ -6,6 +6,10 @@ The runtime is a UE4SS Lua mod in `mod/PalkitRuntime/`. palkit (Python) installs
 and off, and reads what it wrote. The two sides share only the files below, so either can change alone.
 A native C++ mod was not possible: the engine headers UE4SS needs are in a restricted repository.
 
+**No optimization can run on a player's game yet.** Optimizations are switched on only for a program
+file whose exact size has been tried. So far that is the Windows dedicated server alone. A player's
+program gets the profiler and nothing else until its size is known and tested. This is intended.
+
 ## Files
 
 | File | Written by | Read by |
@@ -66,3 +70,87 @@ and a new one starts, so there are never more than 2 MB. A last line cut short b
 | `stop` | none. Written when UE4SS unloads the mod, if it gives the chance |
 
 A module that fails is switched off, undoes what it can, and reports `failed`. The others go on.
+
+## Details palkit can rely on
+
+- `side` is `server`, `listen` (hosting, or playing alone) or `client`. It is `unknown` if no world
+  appeared within two minutes.
+- A name written twice counts the first time only. The second is reported.
+- `mod` is `core` for the runtime itself, in `module` and `cost` events.
+- Some `action` events carry more keys: `total` and `scan_ms` (far-sources), `actor_ms` and
+  `priority_ms` (stream-pacing).
+- A `failed` module stays off until the game restarts.
+- While a world loads, modules that only change settings put them back (`off`, then `on` again).
+  `far-sources` waits, and never touches an object from a world that is gone.
+
+## How it stays out of the game's way
+
+A script fault inside the engine cannot be caught, so the design avoids the known ways to cause one.
+
+| Rule | Why |
+|---|---|
+| Two threads take turns: the background loop ends when it asks for a turn on the game thread, and the turn starts it again | both share one script memory, and UE4SS 3.0.1 lets them run at the same moment. Seen in the server: 28 of 30 turns overlapped without a wait, 0 of 30 with it |
+| The mod's own script memory is collected only at chosen moments | so that no collection runs while the other thread is busy |
+| Shared variables only ever hold numbers | UE4SS frees the old value as the new value's type (see below) |
+| No game object is kept from one turn to the next | the game can destroy it at any time |
+| Nothing is asked for text | some text functions return rubbish (see below) |
+| No hooks and nothing every frame | cost and risk |
+
+Each call into UE4SS to run on the game thread leaves a small entry behind in UE4SS 3.0.1. In the
+server this was about 63 bytes of script memory per turn: a few MB a day at one turn a second.
+
+## Tested in a real server
+
+**Runtime**, 2026-12-24. Windows v1.1.1.106792 dedicated server with UE4SS 3.0.1 under Wine, two CPU
+cores, a synthetic world with 28 bases, **no player connected**. Nothing here says anything about a
+player's game.
+
+**Proof run** (one start, commit 19ac55b). A separate observer script read the live values itself, so
+the table does not rest on the runtime's own log.
+
+| Step | Far sources off (of 28) | GC interval s | Actor budget ms | Priority time ms |
+|---|---|---|---|---|
+| Before any module (world 28 s old) | 0 | 30 | 5 | 15 |
+| All four modules on | 28 | 60 | 3 | 5 |
+| Switched off while running | 0 | 30 | 5 | 15 |
+| Switched on again | 28 | 60 | 3 | 5 |
+| Bad values for profiler, gc-pacing and stream-pacing; far-sources left on | 28 | 30 | 5 | 15 |
+
+- A test module that fails on purpose changed a fourth setting, was stopped after its error, and that
+  setting went back. The other modules kept running.
+- Each bad line was reported with a reason and turned off only its own module.
+- The server shut down cleanly (12 s) with no crash folder. **No `stop` event was written**: this UE4SS
+  does not tell the mod that it is closing.
+- One `far-sources` search took about 0.1 s of the game thread, and so did one object count at level
+  `high`. The other modules' calls took 0 to 2 ms.
+- The profiler counted 84 streaming sources, 28 base camps and 841 work items.
+
+
+### A crash found in testing, and fixed
+
+The first proof run crashed the server about a minute after start (access violation, reading
+`0xffffffffffffffff`). It happened when a module was switched off and its setting was put back.
+
+Cause: the runtime stored the old value in a UE4SS shared variable as a number, and later stored `""`
+over it to mean "empty". UE4SS deletes the old value as the **new** value's type, which damages the
+game's memory. The source of a newer UE4SS does the same.
+
+| Test in the server | Result |
+|---|---|
+| number, then `""`, 200 times in one turn | crashed in the first turn, same error |
+| numbers only, 4,000 writes | no crash |
+| Stress: a turn every 20 ms, all modules, settings flipped every 6 s, old code | crashed 61 s after start |
+| The same, fixed code | no crash in 216 s, 30 flips, over 6,000 turns |
+
+Any mod that does this can crash the same way.
+
+## Not tested
+
+- Any player's game, any client program, any connected player.
+- Teleport detection with a real player.
+- Switching to another world (only in the fake game of the unit tests).
+- A wrong program size in the real server (only in the unit tests).
+- FPS, hitches as a player sees them, and whether anything goes missing near a base with `far-sources` on.
+- What the runtime costs the server in CPU time: not measured here.
+- Long sessions. The longest run above is a few minutes.
+- Frame time of the render thread and time per Pal or per function: scripts cannot reach them.
