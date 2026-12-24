@@ -1007,6 +1007,32 @@ class BundleTest(Temp):
                              ("driver 32.0.101.7095, build 1.1.1.106792", "driver 32.0.101.7095, build 1.1.1.106792")):
             self.assertEqual(bundle.scrub(text), wanted)
 
+    def test_the_zip_lists_what_is_in_it_and_holds_nothing_private(self):
+        results = self.dir / "results" / "diagnose-20260101-000000"
+        results.mkdir(parents=True)
+        private = ("Zelda Person", "ZELDAPC", "76561198012345678", "203.0.113.7", "zelda@example.com",
+                   "0123456789ABCDEF0123456789ABCDEF", "Secret Games")
+        (results / "facts.json").write_text(json.dumps({
+            "a": "D:\\Secret Games\\steamapps\\Palworld.exe", "b": private[2] + " " + private[3] + " " + private[4],
+            "c": "C:\\Users\\Zelda Person\\AppData", "d": f"SaveGames/{private[5]}/Level.sav",
+            "e": "ZELDAPC", "f": "/mnt/Secret Games/SteamLibrary/x.pak"}))
+        (results / "Level.sav").write_bytes(b"private")
+        with mock.patch.object(recorder, "RESULTS", self.dir / "results"), \
+                mock.patch.object(bundle.platform, "node", return_value="ZELDAPC"), \
+                mock.patch.object(bundle.getpass, "getuser", return_value="Zelda Person"):
+            listed = bundle.manifest(results)
+            target = bundle.create(self.dir / "b.zip", only=results)
+        with zipfile.ZipFile(target) as archive:
+            names = archive.namelist()
+            text = "\n".join(archive.read(name).decode("utf-8") for name in names)
+        for secret in private:
+            self.assertNotIn(secret, text)
+        self.assertFalse([name for name in names if name.endswith(".sav")])
+        self.assertEqual([f["name"] for f in listed["files"]], [name for name in names if name != "manifest.txt"])
+        self.assertTrue(listed["files"][0]["replaced"])
+        for f in listed["files"]:
+            self.assertIn(f["name"], text)
+
     def test_names_in_any_alphabet_are_removed(self):
         results = self.dir / "results" / "r"
         results.mkdir(parents=True)

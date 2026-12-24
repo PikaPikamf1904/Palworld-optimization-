@@ -199,6 +199,12 @@ def cmd_check(args):
 
 
 def cmd_bundle(args):
+    if args.list:
+        found = bundle.manifest()
+        for f in found["files"]:
+            print(f"{f['name']}  {f['kb']} KB  {f['what']}")
+        print("\n".join(["", *found["never"], "Nothing was written."]))
+        return
     print(f"Saved {bundle.create(args.output)}\nIt has no saves. Your account and PC name, Steam ids, mail and network addresses "
           "and names in folder paths were removed. Look inside before posting it.")
 
@@ -368,7 +374,7 @@ def cmd_analyze(args):
     folder = results_folder(args.folder) if args.folder else next(iter(analysis.recordings()), None)
     if folder is None:
         raise captures.CaptureError("there is no diagnosis yet. Run: palkit diagnose")
-    result = analysis.write(folder)
+    result = analysis.write(folder, args.stutter_ms)
     print(analysis.summary_text(result))
     print(f"\nSaved {analysis.locate(folder) / 'report.html'}")
 
@@ -591,6 +597,7 @@ def build_parser():
     add("check", cmd_check, "look for anything that would spoil a benchmark")
     packed = add("bundle", cmd_bundle, "pack results into one zip that is safe to send")
     packed.add_argument("--output")
+    packed.add_argument("--list", action="store_true", help="only show what would be in it")
     for name, function, text in (("uninstall", cmd_uninstall, "undo everything outside this folder"),
                                  ("restore", cmd_restore, "undo palkit's settings and turn its modules off")):
         command = add(name, function, text)
@@ -612,7 +619,10 @@ def build_parser():
     one.add_argument("--no-launch", action="store_true", help="start the game yourself")
     one.add_argument("--no-open", action="store_true", help="do not open the report afterwards")
     one.add_argument("--key", default="F9", help="stop key on Windows (default F9)")
-    add("analyze", cmd_analyze, "read a recording again").add_argument("folder", nargs="?")
+    again = add("analyze", cmd_analyze, "read a recording again")
+    again.add_argument("folder", nargs="?")
+    again.add_argument("--stutter-ms", type=positive, help="count a frame this long as a hitch (default: from the "
+                       "usual frame, at least 50)")
     add("results", cmd_results, "list earlier diagnoses, or open one").add_argument("--open", metavar="NAME")
     add("crashes", cmd_crashes, "read crash reports and logs, group repeats and say what to try").add_argument(
         "--game", help="Palworld's folder, if it is not found automatically")

@@ -20,6 +20,9 @@ def scrub(text):
     for path in {home, home.replace("\\", "/"), home.replace("\\", "\\\\")}:
         text = text.replace(path, "(home)")
     text = re.sub(r"\b7656119\d{10}\b", "(steam id)", text)
+    # Account folders of Steam and world or player ids of Palworld.
+    text = re.sub(r"(?i)(userdata[\\/]{1,2})\d+", r"\1(id)", text)
+    text = re.sub(r"(?<![0-9A-Fa-f])[0-9A-F]{32}(?![0-9A-Fa-f])", "(id)", text)
     # Four numbers are more often an address than a version, so rather hide too much.
     # Driver and file versions also have four numbers; palkit writes the word before them.
     text = re.sub(r"(?<![\w.])(?<!driver )(?<!version )\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?!\w|\.\d)", "(address)", text)
@@ -31,7 +34,11 @@ def scrub(text):
             text = re.sub(re.escape(name), "(name)", text, flags=re.I)
         elif len(name) > 2 and name.lower() not in ("root", "user", "deck", "steamdeck", "localhost"):
             text = re.sub(rf"(?<![\w]){re.escape(name)}(?![\w])", "(name)", text, flags=re.I)
-    return text
+    # A folder on another drive can carry a name too. The last part stays, so the file is still known.
+    # (Home folders are handled above: only the name in them is replaced.)
+    text = re.sub(r"(?i)(?<![A-Za-z])[A-Z]:(?!(?:\\{1,2}|/)Users\b)(?:\\{1,2}|/)(?:[^\\/:*?\"'<>|\r\n]+(?:\\{1,2}|/))+",
+                  "(folder)/", text)
+    return re.sub(r"(?<![\w.)])/(?:mnt|media|run/media|var/mnt)/(?:[^/\\:*?\"'<>|\r\n]+/)+", "(folder)/", text)
 
 
 def scrub_values(value):
@@ -78,14 +85,55 @@ def _texts(only=None):
         yield "diagnostics/" + path.name, path.read_text(encoding="utf-8-sig", errors="replace")
 
 
+# What each file in the zip is, for the list shown before sending.
+ABOUT = (("frames.csv", "how long each frame took"), ("counters.csv", "processor, memory and drive use"),
+         ("watch.csv", "memory and processor, about once a second"), ("events.jsonl", "what the runtime mod reported"),
+         ("facts.json", "this PC, the game's settings and its mods"), ("status.json", "when and how it was recorded"),
+         ("report.html", "the report"), ("report.json", "the report as data"), ("report.md", "the report as text"),
+         ("evidence.md", "what was found about ammo and jumping"), ("evidence.json", "the same as data"),
+         ("check.txt", "the PC check"), ("system.json", "this PC"), ("crashes.txt", "crash reports, counted by kind"),
+         ("crash-groups.txt", "crashes grouped, without names"), ("manifest.txt", "this list"))
+NEVER = ("Your saved games are never included.",
+         "Account names, the PC's name, Steam ids, mail and network addresses and folder names are replaced.",
+         "Nothing is sent anywhere. You send the file yourself, if you want to.")
+
+
+def _files(only=None):
+    """(name in the zip, the cleaned bytes, whether something was replaced)."""
+    for name, text in _texts(only):
+        plain = _plain(name, text)
+        clean = scrub(plain)
+        yield scrub(name), clean.encode("utf-8", "replace"), clean != plain
+
+
+def _about(name):
+    last = name.rsplit("/", 1)[-1]
+    return next((text for end, text in ABOUT if last == end), "a result file")
+
+
+def _listing(files):
+    lines = ["palkit: what is in this zip", ""] + [f"{f['name']}  ({f['kb']} KB): {f['what']}" for f in files]
+    return "\n".join([*lines, "", *NEVER]) + "\n"
+
+
+def manifest(only=None):
+    """What create() would put into the zip, without writing it: {"files": [...], "never": [...]}."""
+    files = [{"name": name, "kb": max(1, round(len(data) / 1024)), "replaced": replaced, "what": _about(name)}
+             for name, data, replaced in _files(only)]
+    return {"files": files, "never": list(NEVER)}
+
+
 def create(target=None, only=None):
     """Write the bundle and return its path. `only` is one folder below results, to send just that."""
     target = Path(target or recorder.ROOT / f"palkit-bundle-{datetime.datetime.now():%Y%m%d-%H%M%S}.zip")
     part = target.with_name(f"{target.name}.{os.getpid()}.part")  # Two bundles at once must not share it.
     try:
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as archive:
-            for name, text in _texts(only):
-                archive.writestr(scrub(name), scrub(_plain(name, text)).encode("utf-8", "replace"))
+            listed = []
+            for name, data, replaced in _files(only):
+                archive.writestr(name, data)
+                listed.append({"name": name, "kb": max(1, round(len(data) / 1024)), "what": _about(name)})
+            archive.writestr("manifest.txt", _listing(listed))
         part.replace(target)
     finally:
         part.unlink(missing_ok=True)  # Still there only if something failed.
