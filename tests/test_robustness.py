@@ -217,7 +217,7 @@ class CommandLine(Folder):
                  "runpy.run_module('palkit', run_name='__main__')")
         done = subprocess.run([sys.executable, "-B", "-c", start], capture_output=True, text=True, timeout=60)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
-        self.assertIn("low-end", done.stdout)
+        self.assertIn("potato", done.stdout)
 
     def test_an_incomplete_package_says_so(self):
         for missing, command in (("palkit/stats.py", "list"), ("palkit/ui.py", "list"), ("config/settings.json", "list"),

@@ -181,12 +181,25 @@ class ProfileTest(Temp):
         return self.write("Engine.ini", text)
 
     def test_shipped_config_is_valid(self):
-        config = profiles.load_config()
-        self.assertTrue(set(config["profiles"]["vanilla-plus"]["settings"])
-                        <= set(config["profiles"]["low-end"]["settings"]))
+        config = profiles.load_config(custom=False)
+        order = ["vanilla-plus", "balanced", "performance", "potato"]
+        for less, more in zip(order, order[1:]):
+            self.assertLess(set(config["profiles"][less]["settings"]), set(config["profiles"][more]["settings"]))
+        self.assertEqual(set(config["profiles"]), {*order, "steam-machine", "experimental"})
+        for name, profile in config["profiles"].items():
+            for key in ("title", "description", "hardware", "limitations", "visual", "validation"):
+                self.assertTrue(profile[key].strip(), (name, key))
         for item in config["settings"]:
             self.assertIn(item["evidence"], ("hypothesis", "measured"))
-            self.assertTrue(item["visual_cost"].strip() and item["risk"].strip())
+            self.assertTrue(item["visual_cost"].strip() and item["risk"].strip() and item["title"].strip())
+            self.assertLessEqual(item["min"], item["value"])
+            self.assertLessEqual(item["value"], item["max"])
+            self.assertIn(item["when"], ("live", "launch"))
+            self.assertIn(item["cost"], (0, 1, 2, 3))
+            self.assertTrue(set(item["helps"]) <= {"graphics", "processor", "memory", "hitches"} and item["helps"])
+            if "preset" in item:
+                self.assertTrue(item["preset"]["key"].startswith("sg."))
+                self.assertEqual(len(item["preset"]["values"]), 4)
 
     def test_round_trip_is_byte_identical(self):
         for text in ("[Core.System]\r\nPaths=../a\r\nPaths=../b\r\n", "[A]\nx=1\n\n\n[B]\n+y=2\n", "; note\n"):

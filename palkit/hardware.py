@@ -45,6 +45,10 @@ def kind_of(info):
     return "unknown", names[0] if names else ""
 
 
+def is_nvidia(info):
+    return bool(re.search(r"nvidia|geforce|0x10de", kind_of(info or {})[1], re.I))
+
+
 def describe(info, record=None):
     """What the screens show about this PC."""
     info = info or {}

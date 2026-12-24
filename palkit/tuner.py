@@ -274,10 +274,12 @@ def in_game_steps(limit, need, target, priority, cost, game, nvidia=False):
                       "done": done, "cost": weight})
 
     known = bool(game)
-    upscaler, key = ("DLSS", "DLSSMode") if nvidia else ("FSR", "FSRMode")
-    upscaling = _text(game, key).lower()
+    upscaler = "DLSS" if nvidia else "FSR"
+    # On other chips the game's file names a DLSS mode too, but that does nothing there.
+    modes = [_text(game, key).lower() for key in (("DLSSMode", "FSRMode") if nvidia else ("FSRMode",))]
+    upscaling = next((mode for mode in modes if mode not in ("", "off", "none")), "off")
     if limit == "graphics" and need > 1.0 and cost >= 1:
-        if known and upscaling in ("", "off", "none"):
+        if known and upscaling == "off":
             level = "Quality" if need < 1.3 or cost < 2 else "Balanced"
             add("upscaling", f"Turn on {upscaler} and choose {level}",
                 "The game then draws fewer pixels, which is the most direct help when the graphics chip is the limit.",
@@ -288,7 +290,7 @@ def in_game_steps(limit, need, target, priority, cost, game, nvidia=False):
         elif need > 1.1 and cost >= 2:
             size = "x".join(f"{v:.0f}" for v in (_number(game, "ResolutionSizeX"), _number(game, "ResolutionSizeY")) if v)
             add("resolution", "Lower the resolution one step" + (f" (it is {size})" if size else ""),
-                f"{upscaler} is already on, so the resolution is the next most direct help.", "A visibly softer picture.", False, 2)
+                "Upscaling is already on, so the resolution is the next most direct help.", "A visibly softer picture.", False, 2)
         if cost >= 2 and priority not in ("quality",):
             high = [(name, int(level)) for key, name in GROUPS if (level := _number(game, key)) is not None and level >= 2]
             if high:
