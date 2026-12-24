@@ -11,12 +11,15 @@ Tools and settings profiles for testing Palworld v1.1.1 performance. No settings
 - `palkit/`: standard-library Python tool (run `python3 -m palkit --help` for its commands).
 - `palkit.sh`, `palkit.cmd`: launchers.
 - `config/settings.json`: profiles and setting values. Changed by the coordinator only.
+- `my-settings/`, `results/`, `save-backups/`: made on the user's PC. Never commit them.
+- `.github/workflows/tests.yml`: the tests on GitHub's free runners, on Linux and Windows.
 - `diagnostics/ammo/`, `diagnostics/pc/`: read-only PowerShell checks for Windows.
 - `docs/`: guides. `docs/architecture.md` says which file owns which job and what they pass to each other. `docs/low-end.md` has its sources in `docs/low-end-sources.md`.
 - `tests/`: unittest files. `tests/live/`: shell checks that need Xvfb, MangoHud and Vulkan. unittest does not run them.
 - `mod/PalkitProbe/`: optional UE4SS script. Never use it on official servers.
 - `mod/PalkitRuntime/`: modular UE4SS Lua mod, every module off by default. `docs/runtime-mod.md` is the agreement between it and `palkit/modules.py`.
 - `mod/PalkitFarSources/`: older server prototype, replaced by the `far-sources` module. Off by default and not in the packages.
+- `tools/measure_palkit.py`: how fast palkit itself is. Synthetic data only.
 - `tools/server/`: Linux harness that measures the dedicated server. Works only on its own copies.
 - `packaging/build.py`: builds the Windows and Linux packages from the last commit.
 
@@ -46,7 +49,7 @@ python3 -m unittest discover -s tests
 PATH=$PATH:/opt/pwsh python3 -W error -m unittest discover -s tests
 ```
 
-The PowerShell tests are skipped when no PowerShell is found. A skipped test is not a pass, so say so in your report.
+The PowerShell tests are skipped when no PowerShell is found. A skipped test is not a pass, so say so in your report. Run only one palkit at a time in a checkout, tests and live checks included: they share palkit's lock.
 
 Live Linux check (needs Xvfb, xdotool, vkcube, MangoHud and the lavapipe driver; exits 77 when a tool is missing):
 
