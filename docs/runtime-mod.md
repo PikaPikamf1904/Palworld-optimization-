@@ -230,10 +230,11 @@ the table does not rest on the runtime's own log.
 - Each bad line was reported with a reason and turned off only its own module.
 - Picture values of `live-settings` followed too: change, removal, all off, a bad value and values with a time 300 s
   old each gave the first values back.
+- Values that palkit sent once and never repeated stayed for 100 s and were gone 125 to 130 s after their time.
 - In an earlier run (commit 19ac55b) the server shut down cleanly (12 s) with no crash folder. **No `stop` event was written**: this UE4SS
   does not tell the mod that it is closing.
 - One `far-sources` search took about 0.1 s of the game thread, and so did one object count at level
-  `high`. The other modules' calls took 0 to 2 ms.
+  `high`. The other modules' calls took 0 to 2 ms. (Also 19ac55b; the newer call times are below.)
 - The profiler counted 84 streaming sources, 28 base camps and 841 work items.
 
 **Stability runs** (the earlier commit 19ac55b, a second copy of the same server, every module on, profiler at `high`):
@@ -243,6 +244,14 @@ the table does not rest on the runtime's own log.
 | 1 | 300 s | all of them, off or on every 30 s, 10 times | 0 |
 | 2 | 60 s | no | 0 |
 | 3 | 60 s | no | 0 |
+
+**Switching run** (the mod as in commit 21b8060, one start). For 625 s the settings were replaced every 12 s, 52
+times: all modules on, other values, profiler at `high` with object counts, bad values, an old time, all off.
+
+- The server stayed up and left no crash folder. No module failed, except the test module that fails on purpose.
+- The observer's 124 readings held only first values or values that had been asked for.
+- With everything off at the end, all 22 variables had their first values and all 28 far sources were on.
+- Longest calls in this run: `far-sources` 174 ms, profiler 73 ms, the others 7 ms or less.
 
 ### What the mod itself costs
 
@@ -322,5 +331,5 @@ players see. **None was built.**
 - Switching to another world (only in the fake game of the unit tests).
 - A wrong program size in the real server (only in the unit tests).
 - FPS, hitches as a player sees them, and whether anything goes missing near a base with `far-sources` on.
-- Long sessions. The longest run above is five minutes.
+- Long sessions. The longest run above is about 20 minutes, with no player.
 - Frame time of the render thread and time per Pal or per function: scripts cannot reach them.
