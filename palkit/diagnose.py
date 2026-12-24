@@ -282,7 +282,7 @@ def monitor(capture, watch, key, minutes, attached, status, folder):
                         status.update(state="recording", gameplay_at=round(now - start, 1))
                         save_status(folder, status)
                         ui.sound("start")
-                        ui.say(f"\nRECORDING. Play normally for up to {minutes} minutes.\n"
+                        ui.say(f"\nRECORDING. Play normally; it stops by itself after {minutes} min of play.\n"
                                f"To stop early: {key.label}, or just quit the game.")
                     elif not drawing and not told and now - start > 60:
                         told = True
@@ -294,7 +294,7 @@ def monitor(capture, watch, key, minutes, attached, status, folder):
                     ui.title(f"palkit: RECORDING {_clock(played)} of {minutes}:00")
                     if played // 60 > minute:
                         minute = int(played // 60)
-                        ui.say(f"  still recording: {minute} of {minutes} minutes")
+                        ui.say(f"  still recording: {minute} of {minutes} min")
                     if played >= minutes * 60:
                         return "time limit"
                 if now - start >= limit:
@@ -371,6 +371,9 @@ def run(minutes=MINUTES, launch=True, key_name="F9", show=True):
     attached = system.game_running()
     if attached:
         ui.say("Palworld is already running. It is used as it is.")
+        if mango:
+            ui.say("Press Left Shift + F2 in the game once, or nothing is recorded (MangoHud only starts by itself "
+                   "with a freshly started game).")
     else:
         if not (launch and system.launch_game()):
             ui.say("Start Palworld now.")

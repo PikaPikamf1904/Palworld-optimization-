@@ -114,8 +114,8 @@ def load(folder):
                 series[key] = {second: value for second, value in enumerate(values) if value is not None}
         except captures.CaptureError:
             pass
-    for key, values in read_watch(folder / "watch.csv").items():
-        series[key] = {**series.get(key, {}), **values}
+    # One source per number: two samplers of the same thing, mixed, would look like it jumping.
+    series.update(read_watch(folder / "watch.csv"))
     events, damaged = modules.read_events(folder)
     return {"folder": folder, "times": times, "frames": frames, "gpu": gpu, "series": series, "facts": facts,
             "status": status, "events": events, "damaged_events": damaged}
@@ -156,10 +156,11 @@ def _rise(seconds, at, key="game_ram_gb", reach=3):
     return values[-1] - values[0] if len(values) > 1 else 0.0
 
 
-def label(seconds):
+def label(seconds, before=0):
     """Give every second a "label": menu, loading, stall or steady. Returns the usual frame time of play.
 
     A menu or title screen: the game's memory does not move at all and the graphics chip is not at its limit.
+    Seconds before `before`, when the recorder had not yet seen play, count as menu too.
     """
     menus = []
     for at, entry in enumerate(seconds):
@@ -169,7 +170,7 @@ def label(seconds):
         if flat and share is None:  # Without graphics data, a menu must also give very even frames.
             near = [s for s in seconds[max(0, at - 5):at + 6] if s["n"]]
             flat = bool(near) and statistics.median(s["max"] for s in near) <= 1.2 * statistics.median(s["median"] for s in near)
-        menus.append(flat and (share is None or share < 85))
+        menus.append(entry["t"] < before or (flat and (share is None or share < 85)))
     played = [s["median"] for s, menu in zip(seconds, menus) if s["n"] and not menu]
     usual = statistics.median(played) if played else None
 
@@ -189,7 +190,7 @@ def label(seconds):
         if not loading[at] and loading[at - 1] and any(loading[at + 1:at + 3]):
             loading[at] = True
     for at, entry in enumerate(seconds):
-        stall = entry["n"] and usual and entry["max"] >= max(250, 5 * usual)
+        stall = entry["n"] and usual and (entry["max"] >= max(250, 5 * usual) or entry["median"] > 3 * usual)
         entry["label"] = "menu" if menus[at] else "loading" if loading[at] else "stall" if stall else "steady"
         if not entry["n"] and at:
             entry["label"] = seconds[at - 1]["label"]
@@ -352,13 +353,18 @@ def _storage_finding(view):
 
 
 def _stall_findings(view):
-    stalls = []
+    stalls, last = [], None
     for at, entry in enumerate(view["seconds"]):
         if entry["label"] != "stall":
             continue
         disk = 100 - entry.get("disk_idle_pct", 100) >= 80 or entry.get("pages_in_per_s", 0) >= 500
         if not disk and abs(_rise(view["seconds"], at)) < RISE_GB:
-            stalls.append(entry)
+            if last == at - 1:  # Neighbouring seconds are one freeze.
+                if entry["max"] > stalls[-1]["max"]:
+                    stalls[-1] = entry
+            else:
+                stalls.append(entry)
+            last = at
     if len(stalls) < 2:
         return []
     return [_finding(
@@ -513,7 +519,8 @@ def _summary(findings, view):
 def diagnose(recording):
     """The whole result for a loaded recording, as plain data."""
     seconds = per_second(recording["times"], recording["frames"], recording["gpu"], recording["series"])
-    usual = label(seconds)
+    seen_play = _number(recording["status"].get("gameplay_at"))
+    usual = label(seconds, 0 if seen_play is None else seen_play - 10)
     labels = {s["t"]: s["label"] for s in seconds}
     by_label = collections.defaultdict(list)
     for at, frame in zip(recording["times"], recording["frames"]):
@@ -541,8 +548,7 @@ def diagnose(recording):
     if len(played) < 20 or len(groups["played"]) < 100:
         menu = len(seconds) - len(played)
         screen = stats.detect_cap(groups["all"]) if len(groups["all"]) >= 100 else None
-        evidence = [f"{len(seconds)} s were recorded; {menu} s look like a menu or title screen "
-                    "(the game's memory did not change)."]
+        evidence = [f"{len(seconds)} s were recorded; {menu} s look like a menu, title screen or the time before play."]
         if screen:
             evidence.append(f"Frames came at an even {screen} FPS, so a frame limit or V-Sync was on.")
         findings.append(_finding(
