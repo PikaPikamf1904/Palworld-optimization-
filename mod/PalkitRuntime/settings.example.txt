@@ -1,0 +1,17 @@
+# PalkitRuntime settings. Copy this file to settings.txt (next to it) to use it.
+# Every module is off unless a line turns it on. The file is read again every 10 seconds.
+format=1
+
+# Read only: writes measurements to events.jsonl. level: low, normal or high.
+profiler=off
+profiler.level=low
+
+# EXPERIMENTAL, dedicated server only: no distant scenery kept loaded around bases.
+far-sources=off
+
+# EXPERIMENTAL: fewer memory clean-up pauses while players are connected. Uses more memory.
+gc-pacing=off
+gc-pacing.busy-interval=60
+
+# EXPERIMENTAL: less loading work per frame in normal play, the usual amount after a teleport.
+stream-pacing=off
