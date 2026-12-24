@@ -168,19 +168,19 @@ class ModApplier:
         self.why_not = self._blocked(where)
 
     @staticmethod
-    def _blocked(where):
+    def _blocked(where, name=MODULE):
         if where is None:
             return "the game or the runtime mod was not found."
         try:
             data = modules.catalog()
-            module = next((m for m in data["modules"] if m["id"] == MODULE), None)
+            module = next((m for m in data["modules"] if m["id"] == name), None)
             if module is None:
                 return "this copy of palkit has no module for it."
             blockers = [text for _, text in modules.module_problems(where, data, module)]
-            on = modules.read_settings(where["folder"]).get(MODULE) == "on" if where["folder"] else False
+            on = modules.read_settings(where["folder"]).get(name) == "on" if where["folder"] else False
         except (OSError, RuntimeError, ValueError, KeyError) as error:
             return f"the runtime mod could not be checked ({type(error).__name__})."
-        return " ".join(blockers) or ("" if on else "the module live-settings is not turned on.")
+        return " ".join(blockers) or ("" if on else f"the module {name} is not turned on.")
 
     def set(self, values):
         self.used |= set(values)
@@ -191,11 +191,35 @@ class ModApplier:
             modules.set_options(self.where, MODULE, dict.fromkeys(self.used))
 
 
+class MemoryNews:
+    """Tells the mod's gc-pacing module how full the memory is, because scripts in the game cannot read it.
+
+    The module treats news older than two minutes as unknown and goes back to the game's own interval, so nothing
+    is left behind when palkit stops.
+    """
+
+    REPEAT = 45  # Seconds. The same state is sent again this often, to keep it fresh.
+
+    def __init__(self, where):
+        self.where, self.state, self.at = where, None, 0.0
+        self.why_not = ModApplier._blocked(where, "gc-pacing")
+
+    def tell(self, now, state):
+        if self.why_not or (state == self.state and now - self.at < self.REPEAT):
+            return
+        self.state, self.at = state, now
+        modules.set_options(self.where, "gc-pacing", {"pressure": state})
+
+    def close(self):
+        if self.state is not None:
+            modules.set_options(self.where, "gc-pacing", {"pressure": None})
+
+
 class Live:
     """The observer. `applier` is only used in the mode "adapt"."""
 
     def __init__(self, mode="observe", target_fps=0, priority="balanced", floor=None, settings=(), game=None, applier=None,
-                 monitor=None, log=None, rules=tuner.Rules):
+                 monitor=None, log=None, rules=tuner.Rules, news=None):
         if mode not in MODES:
             raise ValueError(f"unknown mode: {mode}")
         self.asked, self.target = mode, tuner.check_target(target_fps)
@@ -208,7 +232,7 @@ class Live:
             steps = [] if self.note else live_steps(self.settings, self.game)
         self.mode = "recommend" if self.note else mode
         self.controller = tuner.Controller(self.target if self.mode != "observe" else 0, steps, priority, floor, rules=rules)
-        self.monitor, self.log = monitor, log
+        self.monitor, self.log, self.news = monitor, log, news
         self.tail, self.windows = Tail(), Windows()
         self.folder, self.status, self.next = None, {}, 0.0
         self.pending, self.events, self.limits = [], [], collections.Counter()
@@ -229,6 +253,8 @@ class Live:
         frames = self.tail.read(self._frames_file())
         self.windows.add(now, frames, sample)
         state = self.monitor.add(now, sample).get("state", "unknown") if self.monitor else "unknown"
+        if self.news:
+            self.news.tell(now, state)
         if now >= self.next:
             self.next = now + EVERY
             window = self.windows.window(now, self.status.get("state", "recording") == "recording", state)
@@ -291,8 +317,12 @@ class Live:
 
     def close(self, reason):
         try:
-            if self.applier:
-                self.applier.close()
+            try:
+                if self.applier:
+                    self.applier.close()
+            finally:
+                if self.news:
+                    self.news.close()
         finally:
             self._write({}, "ended", str(reason))
 
@@ -319,4 +349,4 @@ def observer(mode, target_fps=None, priority=None, floor=None):
         except (OSError, RuntimeError):
             pass
     return Live(mode, target_fps, priority, floor, settings, game, ModApplier(where) if mode == "adapt" else None,
-                pressure.Monitor())
+                pressure.Monitor(), news=MemoryNews(where) if mode == "adapt" else None)

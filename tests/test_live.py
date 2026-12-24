@@ -155,6 +155,24 @@ class LiveTest(Temp):
             with self.assertRaises(ValueError):
                 live.Live(*bad)
 
+    def test_memory_news_reaches_the_module_and_stays_fresh(self):
+        sent = []
+        with mock.patch.object(live.ModApplier, "_blocked", lambda where, name: ""), \
+                mock.patch.object(live.modules, "set_options", lambda where, name, options: sent.append((name, options))):
+            news = live.MemoryNews({"folder": self.dir})
+            for now, state in ((0, "normal"), (10, "normal"), (44, "normal"), (45, "normal"), (50, "high"), (52, "high")):
+                news.tell(now, state)
+            news.close()
+        self.assertEqual([options["pressure"] for name, options in sent if name == "gc-pacing"],
+                         ["normal", "normal", "high", None])
+
+    def test_memory_news_is_silent_without_the_module(self):
+        with mock.patch.object(live.modules, "set_options", side_effect=AssertionError("must not be called")):
+            news = live.MemoryNews(None)
+            news.tell(0, "high")
+            news.close()
+        self.assertTrue(news.why_not)
+
     def test_the_ready_observer_without_a_game(self):
         for mode in live.MODES:
             with mock.patch.object(live.autotune.system, "config_dir", lambda *_: None), \
