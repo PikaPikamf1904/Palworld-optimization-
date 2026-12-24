@@ -56,12 +56,16 @@ recordings. Any number may be `None`.
              "game_ram_max_gb": 0, "launch_s": 0},
  "blocks_ms": [33.1, 33.4],
  "context": {"palkit": "0.5.0", "game_build": "", "hardware": "", "resolution": "", "settings_sha": "",
-             "profile": "", "modules": {"profiler": {"level": "low"}}, "mods": [], "frame_limit": null, "on_battery": null}}
+             "profile": "", "modules": {"profiler": {"level": "low"}}, "mods": [], "frame_limit": null, "on_battery": null,
+             "live_changes": false}}
 ```
 
 - `metrics` come from steady play. `blocks_ms` is the mean frame time of each full 10 s of steady play, in order.
 - `history.differences(a, b) -> [str]`: plain sentences on why two records are not directly comparable. Empty
   means nothing speaks against it; it does not prove that the same thing was played.
+
+- `live_changes` is true when palkit changed settings during the recording (from `live.json`). Such a recording is
+  no starting point for a tuning and is not compared.
 
 ## What the tuner sees
 
@@ -111,7 +115,8 @@ Shapes:
 - **evaluation**: `verdict` (`better`, `worse`, `no-difference`, `cannot-tell`), `sure` (`tested`, `suggested`,
   `none`), `rows` (`metric`, `before`, `after`, `change_pct`, `verdict`), `doubts`, `advice` (`keep`, `undo`, `repeat`).
 
-`propose` refuses while a plan is applied. `evaluate` adds `suspects` (titles) when it got worse, and `target_met`.
+`propose` refuses while a plan is applied. Recordings of another situation, game version or PC never get a verdict
+(`regress.unlike`). `evaluate` adds `suspects` (titles) when it got worse, and `target_met`.
 `undo` returns `kept` (values the user changed by hand) and `menu` (what to put back in the game's menu).
 `apply_profile` and each **profile** list `skipped`: `id`, `title` and `why` a line is left out.
 
@@ -136,4 +141,5 @@ into the recording's folder every 4 seconds: `asked`, `mode` (what it really doe
 - An option in `modules.json` may have `"default": null`. It is then absent unless `settings.txt` names it.
 - `gc-pacing.pressure` (choice of the pressure states) tells the mod what palkit measured, because scripts cannot
   read memory. `unknown` and an old value both mean the game's own interval.
-- `live-settings` applies picture settings that palkit's tuner asks for. Optimization rules apply: tested programs only.
+- `live-settings` applies picture settings that palkit's tuner asks for. They come with a time (`set-at`) and are given
+  back two minutes after palkit was last heard from. Optimization rules apply: tested programs only.
