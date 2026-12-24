@@ -2,13 +2,19 @@
 
 import contextlib
 import io
+import subprocess
+import sys
+import unittest
+from pathlib import Path
 from unittest import mock
 
+import palkit
 import test_autotune
 import test_backup
 from palkit import __main__ as cli
 from palkit import backup, profiles
 
+ROOT = Path(__file__).resolve().parent.parent
 Kit, Saves = test_autotune.FlowTest.__mro__[1], test_backup.RestoreTest.__mro__[1]
 
 
@@ -18,6 +24,22 @@ def run(*args, answer=None):
             mock.patch("builtins.input", side_effect=EOFError if answer is None else [answer]):
         code = cli.main(list(args))
     return code, out.getvalue() + err.getvalue()
+
+
+class StartTest(unittest.TestCase):
+    def test_other_commands_do_not_load_the_web_server(self):
+        code = "import sys; import palkit.__main__; print('http.server' in sys.modules, 'palkit.webui' in sys.modules)"
+        done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60, check=True)
+        self.assertEqual(done.stdout.split(), ["False", "False"])
+
+    def test_a_window_that_cannot_load_leaves_the_menu(self):
+        out = io.StringIO()
+        with mock.patch.dict(sys.modules, {"palkit.webui": None}), mock.patch.object(cli, "menu", return_value=7) as menu, \
+                mock.patch.object(palkit, "webui", create=True), contextlib.redirect_stdout(out):
+            del palkit.webui
+            self.assertEqual(cli.start(), 7)
+        menu.assert_called_once()
+        self.assertIn("simple menu instead", out.getvalue())
 
 
 class TuneTest(Kit):

@@ -49,6 +49,28 @@ print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)
 """
 
 
+LOOK = """
+import json, os, pathlib, resource, statistics, sys, tempfile, time
+sys.path.insert(0, sys.argv[1])
+from palkit import diagnose, live, system
+folder = pathlib.Path(tempfile.mkdtemp(dir=sys.argv[2]))
+watch, watcher = diagnose.Watch(folder / "watch.csv", True), live.observer("recommend", 30)
+watcher.begin(folder, {"state": "recording"})
+frames, times = open(folder / "frames.csv", "w"), []
+frames.write("ProcessID,SwapChainAddress,TimeInSeconds,MsBetweenPresents,MsGPUActive\\n")
+for turn in range(150):
+    frames.write("7,0x1,1,16.6,15.9\\n" * 120)  # Two seconds at 60 FPS.
+    frames.flush()
+    begun = time.process_time()
+    system.game_sample()
+    row = watch.add(turn * 2, 9e9, system.memory_available(), os.getpid())
+    watcher.look(turn * 2, row)
+    times.append(1000 * (time.process_time() - begun))
+print(json.dumps([round(statistics.median(times), 2), round(max(times), 2),
+                  round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)]))
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
@@ -91,6 +113,12 @@ def main():
             peak = measure(f"analyse {minutes} min (s)", [sys.executable, "-c", PEAK, str(root), str(folder)], runs)
             results[f"analyse {minutes} min, peak memory (MB)"] = int(peak)
             results[f"report of {minutes} min (KB)"] = round((folder / "report.html").stat().st_size / 1024)
+        if (root / "palkit" / "live.py").exists():
+            look = measure("150 looks while recording, start included (s)", [sys.executable, "-c", LOOK, str(root), str(temp)], 3)
+            median, longest, memory = json.loads(look)
+            results["one look while recording, processor time (ms)"] = {"median": median, "longest": longest}
+            results["the same as a share of one core (%)"] = round(median / 20, 3)  # A look every 2,000 ms.
+            results["memory while recording (MB)"] = memory
         folder = temp / "diagnose-20260101-000010"
         pack = "import sys,pathlib;sys.path.insert(0,sys.argv[1]);from palkit import bundle,recorder;recorder.RESULTS=pathlib.Path(sys.argv[2]).parent;" \
                "bundle.create(pathlib.Path(sys.argv[3]),only=pathlib.Path(sys.argv[2]))"

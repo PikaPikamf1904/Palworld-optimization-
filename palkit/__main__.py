@@ -33,7 +33,6 @@ try:
         session,
         system,
         ui,
-        webui,
     )
     from . import commands as tuning
     from . import menu as screens
@@ -529,16 +528,18 @@ def menu():
 
 def start():
     """No command, for example a double click: the window, unless the player prefers the menu or it cannot be shown."""
-    if not webui.Api.prefs()["classic_menu"]:
+    try:
+        from . import webui  # Only here: its web server would slow down every other command.
+        if webui.Api.prefs()["classic_menu"]:
+            return menu()
         problem = webui.usable()
         if not problem:
-            try:
-                if webui.serve():
-                    return 0
-                problem = "no browser window appeared"
-            except OSError as error:
-                problem = f"the window could not be started ({error})"
-        print(f"Showing the simple menu instead: {problem}.")
+            if webui.serve():
+                return 0
+            problem = "no browser window appeared"
+    except (ImportError, OSError) as error:
+        problem = f"the window could not be started ({error})"
+    print(f"Showing the simple menu instead: {problem}.")
     return menu()
 
 
@@ -547,6 +548,7 @@ def cmd_menu(args):
 
 
 def cmd_window(args):
+    from . import webui
     problem = webui.usable()
     if problem:
         raise ValueError(f"the window cannot be shown: {problem}. Use: palkit menu")
