@@ -6,10 +6,12 @@ Tools for finding out what makes Palworld slow, and settings profiles that can b
 
 **GeForce NOW:** the game runs on NVIDIA's computers, so palkit cannot measure it or change its settings. Use palkit on a PC or Steam Machine that runs the game itself.
 
-**Start here:** [install](INSTALL.md), then double-click `Start-Here.cmd` (Windows) or run `./palkit.sh` (Linux) for a menu.
+**Start here:** [install](INSTALL.md), then double-click `Start-Here.cmd` (Windows) or run `./palkit.sh` (Linux) and choose **Diagnose my game**. Play as usual for a few minutes. palkit then says what slows the game, how sure it is, and the one thing to try next.
 
 | Part | What it does |
 |---|---|
+| [`docs/runtime-mod.md`](docs/runtime-mod.md) | Experimental modules for the running game. All off by default, and not usable on a player's PC yet. |
+| [`docs/hardware-checklist.md`](docs/hardware-checklist.md) | What to test on real machines, in order |
 | [`docs/benchmarking.md`](docs/benchmarking.md) | Measure, compare and apply settings |
 | [`diagnostics/ammo`](diagnostics/ammo/README.md) | 5-minute test for the infinite-ammo bug. Read-only. |
 | [`diagnostics/pc`](diagnostics/pc/README.md) | Read-only check of a Windows PC, with advice |
@@ -24,6 +26,11 @@ Tools for finding out what makes Palworld slow, and settings profiles that can b
 On Linux, use `./palkit.sh` in place of `.\palkit`.
 
 ```powershell
+.\palkit diagnose             record normal play and say what slows the game
+.\palkit results              list earlier diagnoses, or open one
+.\palkit troubleshoot         show mods, crashes and what to try
+.\palkit modules              list the experimental modules
+.\palkit restore              undo palkit's settings and turn its modules off
 .\palkit check                look for anything that would spoil a benchmark
 .\palkit list                 show profiles and what each setting costs visually
 .\palkit apply low-end        apply a profile (close Palworld first)
@@ -35,9 +42,9 @@ On Linux, use `./palkit.sh` in place of `.\palkit`.
 .\palkit bundle               pack results into one .zip without private details
 ```
 
-Only `Engine.ini` is changed, with a small record and a copy of the file beside it. Saves and game files are never written to. `palkit remove` puts the file back exactly. If you or the game changed the file in between, those changes stay and only palkit's settings are undone.
+Profiles change only `Engine.ini`, with a small record and a copy of the file beside it. The optional module mod adds its own folder to the game's `Mods` folder, only when you install it. Saves and the game's own files are never written to. `palkit remove` puts the file back exactly. If you or the game changed the file in between, those changes stay and only palkit's settings are undone.
 
-Do not use the UE4SS script on official servers: Pocketpair prohibits mods there and may ban accounts.
+Do not use UE4SS, the script or the modules on official servers: Pocketpair prohibits mods there and may ban accounts.
 
 ## Development
 

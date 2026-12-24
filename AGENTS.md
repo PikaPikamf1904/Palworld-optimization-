@@ -15,7 +15,8 @@ Tools and settings profiles for testing Palworld v1.1.1 performance. No settings
 - `docs/`: guides. `docs/low-end.md` has its sources in `docs/low-end-sources.md`.
 - `tests/`: unittest files. `tests/live/`: shell checks that need Xvfb, MangoHud and Vulkan. unittest does not run them.
 - `mod/PalkitProbe/`: optional UE4SS script. Never use it on official servers.
-- `mod/PalkitFarSources/`: experimental server script, off by default and not in the packages.
+- `mod/PalkitRuntime/`: modular UE4SS Lua mod, every module off by default. `docs/runtime-mod.md` is the agreement between it and `palkit/modules.py`.
+- `mod/PalkitFarSources/`: older server prototype, replaced by the `far-sources` module. Off by default and not in the packages.
 - `tools/server/`: Linux harness that measures the dedicated server. Works only on its own copies.
 - `packaging/build.py`: builds the Windows and Linux packages from the last commit.
 

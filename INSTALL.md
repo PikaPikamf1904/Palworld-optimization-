@@ -8,9 +8,9 @@ Python and PresentMon are included. Nothing else is needed.
 
 1. Right-click the `.zip` > **Properties** > tick **Unblock** if it is there > OK. Otherwise Windows warns about every file.
 2. Right-click the `.zip` > **Extract All**. A folder such as `Documents\palkit` is fine.
-3. Double-click `Start-Here.cmd` and choose **1. Check this PC**, then **2. Quick look**.
+3. Double-click `Start-Here.cmd` and choose **1. Diagnose my game**. Then play as usual; there is nothing to press.
 
-Recording frames needs administrator rights, and Windows asks for them when you choose **Quick look** or **Benchmark a profile**. To avoid being asked, add your account to the "Performance Log Users" group and sign in again.
+Recording frames needs administrator rights, and Windows asks for them when you choose **Diagnose my game** or a benchmark. To avoid being asked, add your account to the "Performance Log Users" group and sign in again.
 
 **Administrator rights:** if Windows asks for the password of a *different* account, do not enter it. palkit would then look at that person's game settings, not yours. Use the group above instead. palkit's check stops you if this happens.
 
@@ -25,6 +25,7 @@ Needs Python 3.9 or newer and MangoHud. SteamOS should have both; `check` tells 
 2. `tar xf palkit-*-linux.tar.gz && cd palkit-*/`
 3. `./palkit.sh steamos`, then paste the line it prints into Steam > Palworld > Properties > Launch options.
 4. `./palkit.sh check`
+5. `./palkit.sh`, then choose **Diagnose my game**
 
 Nothing is installed in the system, so SteamOS updates do not affect it. If you move the folder later, repeat step 3: the line holds the folder's path.
 
@@ -34,7 +35,7 @@ Nothing is installed in the system, so SteamOS updates do not affect it. If you 
 
 ## Update
 
-1. Choose **Undo all settings**, or run `palkit remove`.
+1. Choose **Restore original settings**, or run `palkit restore`. If you installed the module mod, run `palkit modules uninstall` too.
 2. Extract the new version into a new folder.
 3. Move `results` and `save-backups` across if you want to keep them.
 
@@ -51,8 +52,9 @@ Nothing is installed in the system, so SteamOS updates do not affect it. If you 
 |---|---|---|
 | Palworld's `Engine.ini` | The settings of the profile you apply | `remove` or `uninstall` |
 | The same folder | `palkit-state.json` while a profile is applied, and `Engine.ini.palkit-backup` | Both go with `remove` if the file could be put back exactly. If the game rewrote it, the backup stays and `remove` says where. An older backup is never overwritten: it gets a number, such as `Engine.ini.palkit-backup-1`. |
+| The game's `Mods` folder | The folder `PalkitRuntime`, only if you install the module mod. palkit never installs the mod loader it needs (UE4SS). | `modules uninstall` or `uninstall`. Files you changed yourself stay, and palkit names them. |
 
-It never writes to saves or game files, and never sends anything to the internet. `palkit server` talks only to the server address you give it, and sends that server its admin password.
+It never writes to saves or the game's own files, and never sends anything to the internet. `palkit server` talks only to the server address you give it, and sends that server its admin password.
 
 A `session` also keeps a copy of your `Engine.ini` from before the test, as `Engine.ini.before` in the results folder.
 
