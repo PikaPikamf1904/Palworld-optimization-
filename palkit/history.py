@@ -17,6 +17,9 @@ FORMAT = 1
 METRICS = ("avg_fps", "median_fps", "low_1pct_fps", "low_01pct_fps", "p95_ms", "p99_ms", "hitches_per_min",
            "stutters_per_min", "gpu_busy_pct", "ram_free_min_gb", "game_ram_max_gb", "launch_s")
 BLOCK_S = 10
+# How a recording ended, from the reason diagnose.py wrote down. Anything else it wrote means it was cut short.
+ENDED = {"time limit": "time", "stopped with the key": "key", "stopped from the palkit window": "key",
+         "the game was closed": "closed"}
 # Folders palkit itself makes for a diagnosis, and the files it writes into them.
 FOLDER = re.compile(r"diagnose-\d{8}-\d{6}(-\d{1,4})?")
 OWN_FILES = ("frames.csv", "counters.csv", "watch.csv", "events.jsonl", "facts.json", "status.json", "report.md",
@@ -104,6 +107,39 @@ def _frame_limit(settings):
     return round(limit) if math.isfinite(limit) and limit > 0 else None
 
 
+def ended(status):
+    """"time", "key", "closed", "crash", "cut-short" or "unknown".
+
+    "crash" needs a crash report the game wrote during the recording. A game that just vanished counts as closed:
+    from outside the two look the same.
+    """
+    status = _dict(status)
+    if status.get("crashed"):
+        return "crash"
+    reason = _text(status.get("stop_reason"), 100)
+    return ENDED.get(reason, "cut-short") if reason else "unknown"
+
+
+def quality(settings):
+    """{"ShadowQuality": 0, ...} from the sg.* lines of GameUserSettings.ini."""
+    result = {}
+    for key, value in _dict(settings).items():
+        if str(key).lower().startswith("sg."):
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(number):
+                result[str(key)[3:][:40]] = int(number) if number.is_integer() else number
+    return result
+
+
+def _upscaling(settings):
+    """The upscaler modes the game has written, as text, for example "FSR Off, DLSS Off"."""
+    found = [(name, settings.get(name.lower() + "mode", "")) for name in ("FSR", "DLSS")]
+    return ", ".join(f"{name} {value[:30]}" for name, value in found if value)
+
+
 def context(facts, status):
     facts, status = _dict(facts), _dict(status)
     system = _dict(facts.get("system"))
@@ -116,7 +152,9 @@ def context(facts, status):
             "settings_sha": _settings_sha(system, settings),
             "profile": _text(_dict(facts.get("applied")).get("profile"), 60), "modules": modules,
             "mods": sorted(_text(name, 80) for name in _list(facts.get("other_mods")) if isinstance(name, str))[:60],
-            "frame_limit": _frame_limit(settings), "on_battery": battery if isinstance(battery, bool) else None}
+            "frame_limit": _frame_limit(settings), "on_battery": battery if isinstance(battery, bool) else None,
+            "quality": quality(system.get("game_settings")), "upscaling": _upscaling(settings),
+            "vsync": {"true": True, "false": False}.get(settings.get("busevsync", "").lower())}
 
 
 def record(result):
@@ -143,6 +181,7 @@ def record(result):
     confidence = next((_text(f.get("confidence"), 10) for f in findings if f.get("limit") == limit), "low")
     return {"format": FORMAT, "id": _text(result.get("recording"), 80), "when": _text(status.get("started"), 40),
             "scenario": _text(status.get("scenario"), 60), "limit": limit, "confidence": confidence,
+            "ended": ended(status),
             "play_s": _number(result.get("gameplay_seconds")), "steady_s": _number(result.get("steady_seconds")),
             "metrics": metrics, "blocks_ms": blocks(timeline), "context": context(facts, status)}
 
@@ -224,6 +263,7 @@ SAME = (("game_build", "The game was updated in between (build {a} and {b})."),
         ("resolution", "The resolution differs ({a} and {b})."),
         ("profile", "A different settings profile was applied ({a}; {b})."),
         ("frame_limit", "The frame limit differs ({a} and {b})."),
+        ("upscaling", "The upscaling setting differs ({a}; {b})."),
         ("palkit", "They were recorded with different palkit versions ({a} and {b}), which may measure differently."))
 
 
@@ -253,6 +293,14 @@ def differences(a, b):
         x, y = first.get(key), second.get(key)
         if x is not None and y is not None and x != y:
             found.append(f"The {what} that were on differ.")
+    levels = first.get("quality"), second.get("quality")
+    if all(levels) and levels[0] != levels[1]:
+        found.append("The game's quality levels differ.")
+    vsync = first.get("vsync"), second.get("vsync")
+    if None not in vsync and vsync[0] != vsync[1]:
+        found.append("V-Sync was on for one and off for the other.")
+    if "crash" in (a.get("ended"), b.get("ended")):
+        found.append("The game crashed during one of them.")
     battery = first.get("on_battery"), second.get("on_battery")
     if None not in battery and battery[0] != battery[1]:
         found.append("One was on battery and the other plugged in.")

@@ -8,6 +8,7 @@ the time limit. While the game runs, palkit only looks every two seconds.
 import collections
 import csv
 import datetime
+import errno
 import json
 import os
 import shutil
@@ -20,7 +21,27 @@ from pathlib import Path
 from . import __version__, analysis, bundle, captures, facts, modules, profiles, recorder, session, system, ui
 
 STATUS = "status.json"
+STOP_FILE = "stop.request"  # Its being there asks the recording to stop. The palkit window writes it.
 MINUTES = 10
+LOW_DISK = 100 * 1024 ** 2  # Below this the recording stops, while there is still room for the report.
+# What can be collected besides the frames, which are always recorded.
+COLLECTORS = {
+    "counters": "Processor, memory, disk and graphics counters",
+    "cores": "Each processor core by itself, to see one full core",
+    "memory-detail": "More about memory, for example graphics memory",
+    "events": "What palkit's runtime mod reports, if it is installed",
+    "pc-check": "Windows settings that matter: power mode, drive type, page file",
+    "extra-counters": "Disk queue, graphics copy work and page faults",
+}
+STANDARD = ("counters", "cores", "memory-detail", "events", "pc-check")
+MODES = {
+    "quick": {"title": "Quick", "minutes": 4, "collectors": ("counters", "cores", "memory-detail", "events"),
+              "text": "A first look. Too short to judge freezes that are rare."},
+    "standard": {"title": "Standard", "minutes": MINUTES, "collectors": STANDARD,
+                 "text": "The one to use when in doubt."},
+    "detailed": {"title": "Detailed", "minutes": 20, "collectors": (*STANDARD, "extra-counters"),
+                 "text": "For freezes that come now and then."},
+}
 TICK = 2.0
 MENU_LIMIT = 8 * 60  # After this long the clock starts even if the game never looked like play.
 SETTLE = 30  # A fresh start loads for a while and moves memory; that is not play yet.
@@ -32,6 +53,32 @@ KEEP_COLUMNS = ("application", "processid", "swapchainaddress", "timeinseconds",
 
 class DiagnoseError(RuntimeError):
     """The diagnosis could not be made."""
+
+
+def plan(mode="standard", minutes=None, collectors=None):
+    """(mode, minutes of play, collectors) for one diagnosis. Raises DiagnoseError for what does not exist."""
+    if mode != "custom" and mode not in MODES:
+        raise DiagnoseError(f"there is no mode '{mode}'. The modes are {', '.join(MODES)} and custom")
+    base = MODES.get(mode, MODES["standard"])
+    chosen = tuple(base["collectors"]) if collectors is None else tuple(dict.fromkeys(collectors))
+    unknown = [c for c in chosen if c not in COLLECTORS]
+    if unknown:
+        raise DiagnoseError(f"there is nothing to collect called {', '.join(unknown)}. Choose from: {', '.join(COLLECTORS)}")
+    length = base["minutes"] if minutes is None else int(minutes)
+    if not 1 <= length <= 120:
+        raise DiagnoseError("the length must be 1 to 120 minutes")
+    if mode != "custom" and (length != base["minutes"] or set(chosen) != set(base["collectors"])):
+        mode = "custom"
+    return mode, length, chosen
+
+
+def _pressure():
+    """palkit/pressure.py measures memory in more detail. A package without it still records."""
+    try:
+        from . import pressure
+    except ImportError:
+        return None
+    return pressure
 
 
 class Observed:
@@ -106,10 +153,13 @@ class Gameplay:
 class WindowsCapture:
     """PresentMon for every frame and typeperf for counters, both with their own time limit."""
 
-    def __init__(self, folder, pid, total):
+    def __init__(self, folder, pid, total, collectors=STANDARD):
         self.frames, self.counters_file, self.size = folder / "frames.csv", folder / "counters.csv", 0
         self.exe = recorder.find_presentmon()
-        paths = recorder.usable_counters(pid)
+        wanted = recorder.counter_paths(pid, cores="cores" in collectors, extra="extra-counters" in collectors) \
+            if "counters" in collectors else []
+        paths = recorder.usable_counters(pid, wanted) if wanted else []
+        self.missing = [path for path in wanted if path not in paths]
         self.log = tempfile.TemporaryFile()
         self.counters = subprocess.Popen(recorder.typeperf_command(paths, self.counters_file, total),
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if paths else None
@@ -156,6 +206,8 @@ class WindowsCapture:
 class MangoCapture:
     """SteamOS and Linux: MangoHud writes the log itself; palkit copies it at the end."""
 
+    missing = ()
+
     def __init__(self, folder, pid, total):
         self.folder, self.total, self.size, self.since = folder, total, 0, time.time()
         self.options = recorder.write_mangohud_config(total, autostart=5)
@@ -195,15 +247,25 @@ class MangoCapture:
 
 
 class Watch:
-    """palkit's own small samples: the game's memory and the memory still free, one line per look."""
+    """palkit's own small samples: memory, and on Linux disk and processor too, one line per look.
 
-    FIELDS = ("t", "game_ram_gb", "ram_available_gb", "pages_in_per_s", "disk_idle_pct")
+    A sample that cannot be taken or written is left out. It never ends the recording.
+    """
 
-    def __init__(self, path):
+    FIELDS = ("t", "game_ram_gb", "ram_available_gb", "pages_in_per_s", "disk_idle_pct", "cpu_pct",
+              "cpu_core_max_pct", "ram_total_gb", "commit_used_gb", "commit_limit_gb", "game_private_gb",
+              "vram_dedicated_gb", "vram_shared_gb")
+
+    def __init__(self, path, detail=False):
         self.handle = open(path, "w", newline="", encoding="utf-8")
-        self.writer = csv.DictWriter(self.handle, self.FIELDS)
+        self.writer = csv.DictWriter(self.handle, self.FIELDS, extrasaction="ignore")
         self.writer.writeheader()
-        self.last = None
+        self.last = self.cores = None
+        self.pressure = _pressure() if detail else None
+        self.problems = []  # Plain sentences on samples that are missing.
+        if detail and self.pressure is None:
+            self.problems.append("memory details: this copy of palkit cannot measure them")
+        self.failures = 0
 
     def linux_counters(self, now):
         """Pages read back from swap, and how idle the busiest disk was, since the last look."""
@@ -223,24 +285,80 @@ class Watch:
         self.last = now, pages, busy
         return result
 
-    def add(self, at, memory, available):
-        row = {"t": round(at, 1)}
+    def linux_cores(self):
+        """How busy the whole processor and its busiest core were since the last look, from /proc/stat."""
+        try:
+            now = {}
+            for line in Path("/proc/stat").read_text().splitlines():
+                if line.startswith("cpu"):
+                    name, *ticks = line.split()
+                    ticks = [int(t) for t in ticks[:8]]
+                    now[name] = sum(ticks), sum(ticks) - ticks[3] - ticks[4]  # All, and all but idle and waiting.
+        except (OSError, ValueError, IndexError):
+            return {}
+        old, self.cores = self.cores, now
+        if not old:
+            return {}
+        share = {name: 100 * (busy - old[name][1]) / (total - old[name][0])
+                 for name, (total, busy) in now.items() if name in old and total > old[name][0]}
+        result = {}
+        if "cpu" in share:
+            result["cpu_pct"] = round(share.pop("cpu"), 1)
+        if share:
+            result["cpu_core_max_pct"] = round(max(share.values()), 1)
+        return result
+
+    def details(self, pid):
+        """What pressure.py can read about memory. Given up after three failures."""
+        if self.pressure is None or self.failures >= 3:
+            return {}
+        try:
+            found = self.pressure.sample(pid)
+            return {k: round(v, 4) for k, v in found.items() if k in self.FIELDS and isinstance(v, (int, float))}
+        except Exception as error:  # Another module's code: it must not end a recording.
+            self.failures += 1
+            if self.failures == 3:
+                self.problems.append(f"memory details: measuring them failed ({type(error).__name__})")
+            return {}
+
+    def add(self, at, memory, available, pid=None):
+        row = self.details(pid)
+        # palkit's own two numbers, so that they are measured the same way in every recording.
+        row.pop("game_ram_gb", None)
+        row.pop("ram_available_gb", None)
+        row["t"] = round(at, 1)
         if memory:
             row["game_ram_gb"] = round(memory / 1024 ** 3, 4)
         if available:
             row["ram_available_gb"] = round(available / 1024 ** 3, 3)
         if not system.IS_WINDOWS:
             row.update(self.linux_counters(at))
-        self.writer.writerow(row)
-        self.handle.flush()
+            row.update(self.linux_cores())
+        if self.handle:
+            try:
+                self.writer.writerow(row)
+                self.handle.flush()
+            except OSError as error:
+                why = "the disk is full" if error.errno == errno.ENOSPC else "the file cannot be written"
+                self.problems.append(f"palkit's own samples stopped after {at:.0f} s: {why}")
+                self.close()
         return row
 
     def close(self):
-        self.handle.close()
+        handle, self.handle = self.handle, None
+        if handle:
+            try:
+                handle.close()
+            except OSError:
+                pass
 
 
 def save_status(folder, status):
-    profiles._replace(folder / STATUS, (json.dumps(status, indent=1) + "\n").encode("utf-8"))
+    """Write status.json. A full disk must not end a recording, so a failure is only remembered."""
+    try:
+        profiles._replace(folder / STATUS, (json.dumps(status, indent=1) + "\n").encode("utf-8"))
+    except OSError as error:
+        status["status_not_saved"] = type(error).__name__
 
 
 def new_folder():
@@ -292,10 +410,10 @@ def monitor(capture, watch, key, minutes, attached, status, folder, observed=Non
     """Look every two seconds until there is a reason to stop. Returns it."""
     start = time.monotonic()
     detector = Gameplay(attached)
-    recording_since, gone, drawing, told, minute = None, 0, False, False, 0
+    recording_since, gone, drawing, told, minute, blind = None, 0, False, False, 0, 0
     limit = MENU_LIMIT + minutes * 60 + 60
     next_look, cpu = start, time.process_time()
-    pressed_at = -10.0
+    pressed_at, checked_at, beat_at = -10.0, start, start
     try:
         while True:
             now = time.monotonic()
@@ -310,12 +428,20 @@ def monitor(capture, watch, key, minutes, attached, status, folder, observed=Non
                     ui.say("The game is not drawing yet. Press again once it is on screen, or close it to stop.")
             if now >= next_look:
                 next_look = now + TICK
-                sample = system.game_sample()
-                gone = gone + 1 if sample is None else 0
+                if (folder / STOP_FILE).exists():
+                    return "stopped from the palkit window"
+                try:
+                    sample, blind, unknown = system.game_sample(), 0, False
+                except (OSError, RuntimeError):  # Windows now and then refuses to list the programs.
+                    sample, blind, unknown = None, blind + 1, True
+                    if blind >= 15:
+                        return "Windows would not say whether the game is running"
+                if not unknown:
+                    gone = gone + 1 if sample is None else 0
                 if gone >= 2:
                     return "the game was closed"
                 memory = sample[1] if sample else 0
-                row = watch.add(now - start, memory, system.memory_available())
+                row = watch.add(now - start, memory, system.memory_available(), sample[0] if sample else None)
                 if observed:
                     # "now" for an observer counts from capture_epoch, the wall-clock time the capture began.
                     observed.look(round(time.time() - status.get("capture_epoch", time.time()), 1), row)
@@ -324,10 +450,22 @@ def monitor(capture, watch, key, minutes, attached, status, folder, observed=Non
                     status["first_frame_s"] = round(time.time() - status["launched_epoch"], 1)
                 if not capture.alive():
                     return "time limit" if now - start >= limit - 5 else "capture ended"
+                if now - checked_at >= 30:
+                    checked_at = now
+                    try:
+                        if shutil.disk_usage(folder).free < LOW_DISK:
+                            return "the disk is nearly full"
+                    except OSError:
+                        pass
+                if now - beat_at >= 10:  # So that the palkit window can tell a working recorder from a dead one.
+                    beat_at = now
+                    status["heartbeat"] = round(time.time())
+                    save_status(folder, status)
                 if recording_since is None:
                     if detector.update(now, memory, drawing):
                         recording_since = now
-                        status.update(state="recording", gameplay_at=round(now - start, 1))
+                        status.update(state="recording", gameplay_at=round(now - start, 1),
+                                      heartbeat=round(time.time()))
                         save_status(folder, status)
                         ui.sound("start")
                         ui.say(f"\nRECORDING. Play normally; it stops by itself after {minutes} min of play.\n"
@@ -352,6 +490,7 @@ def monitor(capture, watch, key, minutes, attached, status, folder, observed=Non
         status["cost"] = {"seconds": round(time.monotonic() - start), "palkit_cpu_s": round(time.process_time() - cpu, 2),
                           "helpers_cpu_s": _helper_cpu(capture.helper_pids())}
         status["drew_frames"] = drawing
+        status["play_seen"] = recording_since is not None
 
 
 def _save_events(folder, since):
@@ -370,7 +509,11 @@ def finish(folder, status, pack=True):
     save_status(folder, status)
     target = None
     if pack:
-        target = bundle.create(recorder.ROOT / f"palkit-bundle-{folder.name}.zip", only=folder)
+        try:
+            target = bundle.create(recorder.ROOT / f"palkit-bundle-{folder.name}.zip", only=folder)
+        except OSError as error:  # The report is what matters; the zip can be made again.
+            ui.say(f"The report was saved, but the zip could not be made ({type(error).__name__}). "
+                   "Free some disk space, then run: palkit bundle")
     return result, target
 
 
@@ -389,12 +532,48 @@ def open_file(path):
     return True
 
 
-def run(minutes=MINUTES, launch=True, key_name="F9", show=True, observer=None):
-    """The whole diagnosis. Returns (folder, result or None).
+def request_stop(folder):
+    """Ask a running recording to stop. It then reads what it has, as when the key is pressed."""
+    (Path(folder) / STOP_FILE).write_text("stop\n", encoding="utf-8")
 
-    `observer` may watch along: begin(folder, status) when the capture starts, look(seconds since
-    capture_epoch, row of watch.csv) at every look, and close(reason) once. See docs/architecture.md.
+
+def _wait_for_game(folder, status):
+    """True once the game runs. False after LAUNCH_WAIT seconds, None if the user stopped the wait."""
+    deadline = time.monotonic() + session.LAUNCH_WAIT
+    beat_at = time.monotonic()
+    while not system.game_running():
+        if (folder / STOP_FILE).exists():
+            (folder / STOP_FILE).unlink(missing_ok=True)
+            return None
+        if time.monotonic() > deadline:
+            return False
+        if time.monotonic() - beat_at >= 10:
+            beat_at = time.monotonic()
+            status["heartbeat"] = round(time.time())
+            save_status(folder, status)
+        time.sleep(1)
+    return True
+
+
+def new_crash(since):
+    """What the game wrote about a crash after `since`, or "" if it wrote none."""
+    try:
+        found = system.crash_reports(since)
+    except (OSError, ValueError):
+        return ""
+    return bundle.scrub(found[-1]) if found else ""
+
+
+def run(minutes=None, launch=True, key_name="F9", show=True, observer=None, mode="standard", collectors=None,
+        ticket="", scenario=""):
+    """The whole diagnosis. Returns (folder, result).
+
+    `mode` is a name in MODES, or "custom" with its own `minutes` and `collectors`. `ticket` is written into
+    status.json, so that whoever started this recording can find its folder. `observer` may watch along:
+    begin(folder, status) when the capture starts, look(seconds since capture_epoch, row of watch.csv) at
+    every look, and close(reason) once. See docs/architecture.md.
     """
+    mode, minutes, collectors = plan(mode, minutes, collectors)
     if system.IS_WINDOWS:
         recorder.find_presentmon()
         from . import checks
@@ -409,10 +588,13 @@ def run(minutes=MINUTES, launch=True, key_name="F9", show=True, observer=None):
         ui.say(f"Last recording: {last.name}")
     folder = new_folder()
     status = {"state": "preparing", "started": datetime.datetime.now().isoformat(timespec="seconds"),
-              "minutes": minutes, "palkit": __version__}
+              "minutes": minutes, "mode": mode, "collectors": list(collectors), "palkit": __version__,
+              "heartbeat": round(time.time()), "scenario": str(scenario)[:60]}
+    if ticket:
+        status["ticket"] = str(ticket)[:64]
     save_status(folder, status)
     ui.say("Looking at this PC (about half a minute). Nothing is changed.")
-    found = bundle.scrub_values(facts.collect(folder))
+    found = bundle.scrub_values(facts.collect(folder, pc="pc-check" in collectors))
     (folder / "facts.json").write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8")
 
     total = MENU_LIMIT + minutes * 60 + 90
@@ -433,12 +615,14 @@ def run(minutes=MINUTES, launch=True, key_name="F9", show=True, observer=None):
         else:
             status["launched_epoch"] = launched
             ui.say("Starting Palworld through Steam.")
-        status["state"] = "waiting for the game"
+        status.update(state="waiting for the game", heartbeat=round(time.time()))
         save_status(folder, status)
-        if not session.wait_for_game(True, session.LAUNCH_WAIT):
-            status["state"] = "failed: the game did not start"
+        started = _wait_for_game(folder, status)
+        if not started:
+            status["state"] = "cancelled" if started is None else "failed: the game did not start"
             save_status(folder, status)
-            raise DiagnoseError(f"Palworld did not start within {session.LAUNCH_WAIT // 60} minutes")
+            raise DiagnoseError("stopped before the game started. Nothing was recorded" if started is None else
+                                f"Palworld did not start within {session.LAUNCH_WAIT // 60} minutes")
     ui.say("Load your world and play as you normally would. There is nothing to press.\n"
            "A sound says when the recording counts.")
 
@@ -447,10 +631,12 @@ def run(minutes=MINUTES, launch=True, key_name="F9", show=True, observer=None):
     observed = Observed(observer)
     try:
         sample = system.game_sample()
-        capture = mango or WindowsCapture(folder, sample[0] if sample else 0, total)
-        status.update(state="waiting for play", capture_epoch=time.time())
+        capture = mango or WindowsCapture(folder, sample[0] if sample else 0, total, collectors)
+        status.update(state="waiting for play", capture_epoch=time.time(), heartbeat=round(time.time()))
+        if getattr(capture, "missing", None):
+            status["missing_counters"] = [path.rsplit("\\", 1)[-1] for path in capture.missing]
         save_status(folder, status)
-        watch = Watch(folder / "watch.csv")
+        watch = Watch(folder / "watch.csv", detail="memory-detail" in collectors)
         observed.begin(folder, status)
         with key:
             reason = monitor(capture, watch, key, minutes, attached, status, folder, observed)
@@ -465,14 +651,21 @@ def run(minutes=MINUTES, launch=True, key_name="F9", show=True, observer=None):
         finally:
             if watch:
                 watch.close()
+                if watch.problems:
+                    status["missing"] = watch.problems
             observed.close(reason)
             if observed.error:
                 status["observer_error"] = observed.error
             status.update(state="recorded", stop_reason=reason,
                           ended=datetime.datetime.now().isoformat(timespec="seconds"))
+            (folder / STOP_FILE).unlink(missing_ok=True)
             save_status(folder, status)
             ui.title("palkit")
     ui.sound("stop")
+    if reason == "stopped from the palkit window" and not status.get("play_seen"):
+        status["state"] = "cancelled"
+        save_status(folder, status)
+        raise DiagnoseError("stopped before play was seen, so no report was made")
     ui.say(f"\nRecording ended: {reason}. Reading it now.")
     if not (folder / "frames.csv").is_file():
         status["state"] = "failed: no frames"
@@ -480,12 +673,26 @@ def run(minutes=MINUTES, launch=True, key_name="F9", show=True, observer=None):
         ui.sound("fail")
         raise DiagnoseError("no frames were recorded. " + (capture.problem() if capture else ""))
     status["frames_offset_s"] = capture.offset(status["capture_epoch"])
+    crashed = new_crash(status["capture_epoch"])
+    if crashed:
+        status["crashed"] = crashed
     save_status(folder, status)
     compact(folder / "frames.csv")
-    _save_events(folder, status["capture_epoch"])
-    result, packed = finish(folder, status)
+    if "events" in collectors:
+        try:
+            _save_events(folder, status["capture_epoch"])
+        except OSError as error:
+            status["missing"] = status.get("missing", []) + [f"runtime mod events: {type(error).__name__}"]
+    try:
+        result, packed = finish(folder, status)
+    except OSError as error:
+        why = "the disk is full" if error.errno == errno.ENOSPC else type(error).__name__
+        raise DiagnoseError(f"the recording is kept in {folder}, but the report could not be written ({why}). "
+                            "Free some space, then run: palkit analyze") from error
     ui.say("\n" + analysis.summary_text(result))
-    ui.say(f"\nThe full report: {folder / 'report.html'}\nTo send it to someone, send this one file: {packed}")
+    ui.say(f"\nThe full report: {folder / 'report.html'}")
+    if packed:
+        ui.say(f"To send it to someone, send this one file: {packed}")
     cost = status.get("cost", {})
     ui.say(f"palkit itself used {cost.get('palkit_cpu_s')} s of processor time in {cost.get('seconds')} s of watching.")
     if show and not system.game_running():
