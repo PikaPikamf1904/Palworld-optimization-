@@ -95,9 +95,10 @@ def _try(function, default=None):
 def _spawn(words, log):
     """Start `palkit <words>` on its own, so that it goes on when this window is closed."""
     env = dict(os.environ, PYTHONPATH=str(recorder.ROOT), PYTHONUNBUFFERED="1")
+    if os.name == "nt":  # Its own console, which the player sees. The .cmd keeps it open after an error.
+        return subprocess.Popen([str(recorder.ROOT / "Start-Here.cmd"), *words], cwd=recorder.ROOT, env=env,
+                                creationflags=subprocess.CREATE_NEW_CONSOLE)
     command = [sys.executable, "-m", "palkit", *words]
-    if os.name == "nt":  # Its own console, which the player sees, with everything palkit says.
-        return subprocess.Popen(command, cwd=recorder.ROOT, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
     with open(log, "wb") as out:
         return subprocess.Popen(command, cwd=recorder.ROOT, env=env, stdin=subprocess.DEVNULL, stdout=out,
                                 stderr=subprocess.STDOUT, start_new_session=True)
@@ -319,8 +320,9 @@ class Api:
         finished = state in DONE or state.startswith("failed")
         if not finished and process is not None and process.poll() is not None:
             state, finished = "failed: the recording window stopped before it was done", True
-        # With the administrator window there is no process to ask. No folder at all means it did not start.
-        if not finished and folder is None and process is None and time.time() - job["started"] > 90:
+        # A console that shows an error stays open, and an administrator window cannot be asked. No folder at all
+        # after this long means that it did not start.
+        if not finished and folder is None and time.time() - job["started"] > 90:
             state, finished = "failed: no recording appeared. Look at the other palkit window", True
         epoch, play_at = status.get("capture_epoch"), status.get("gameplay_at")
         played = None

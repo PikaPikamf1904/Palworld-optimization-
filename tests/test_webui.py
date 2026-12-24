@@ -4,6 +4,7 @@ import contextlib
 import http.client
 import io
 import json
+import os
 import tempfile
 import threading
 import time
@@ -219,6 +220,14 @@ class Recording(Served):
         return answer["data"], words[words.index("--ticket") + 1]
 
     def test_start_follow_and_stop(self):
+        # Windows shows what palkit says in the recording's own console, Linux on the page.
+        for windows, said in ((True, []), (False, ["Palworld is already running."])):
+            with self.subTest(windows=windows), mock.patch.object(system, "IS_WINDOWS", windows), \
+                    mock.patch.object(webui, "_needs_admin", return_value=False):
+                self.started.clear()
+                self.follow_and_stop(said)
+
+    def follow_and_stop(self, said):
         first, ticket = self.start()
         self.assertEqual((first["state"], first["running"]), ("starting", True))
         self.assertEqual(self.started[0][:3], ["diagnose", "--mode", "quick"])
@@ -230,7 +239,7 @@ class Recording(Served):
         found = self.post("diagnose_status")[1]["data"]
         self.assertEqual((found["state"], found["id"], found["played_s"]), ("recording", folder.name, 60))
         self.assertEqual(found["live"]["note"], "not here")
-        self.assertEqual(found["said"], ["Palworld is already running."])
+        self.assertEqual(found["said"], said)
         self.assertTrue(self.post("diagnose_stop")[1]["ok"])
         self.assertTrue((folder / diagnose.STOP_FILE).is_file())
         self.folder(ticket=ticket, state="analysed", headline="h")
@@ -246,6 +255,23 @@ class Recording(Served):
         found = self.post("diagnose_status")[1]["data"]
         self.assertFalse(found["running"])
         self.assertIn("stopped before it was done", found["state"])
+
+    def test_one_that_never_appears_is_said_even_while_its_window_is_open(self):
+        self.start()
+        self.assertTrue(self.post("diagnose_status")[1]["data"]["running"])
+        self.api.job["started"] -= 91
+        found = self.post("diagnose_status")[1]["data"]
+        self.assertFalse(found["running"])
+        self.assertIn("Look at the other palkit window", found["state"])
+
+    @unittest.skipUnless(os.name == "nt", "starts a console window of Windows")
+    def test_windows_starts_it_through_the_file_that_stays_open(self):
+        root = self.dir / "a kit & more"
+        root.mkdir()
+        (root / "Start-Here.cmd").write_text('@echo off\r\n>"%~dp0got.txt" echo %*\r\n', newline="")
+        with mock.patch.object(webui.recorder, "ROOT", root):
+            self.assertEqual(webui._spawn(["diagnose", "--mode", "quick"], None).wait(30), 0)
+        self.assertEqual((root / "got.txt").read_text().split(), ["diagnose", "--mode", "quick"])
 
     def test_options_reach_the_command(self):
         self.api.parts["live"] = mock.Mock(MODES={"observe": "watch"})
