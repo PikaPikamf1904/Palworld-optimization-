@@ -76,7 +76,7 @@ def _texts(only=None):
     if only is None:
         yield from _facts_texts()
     for path in sorted((only or recorder.RESULTS).rglob("*")):
-        if path.is_file() and path.suffix.lower() in ALLOWED:
+        if path.is_file() and not path.is_symlink() and path.suffix.lower() in ALLOWED:  # A link can lead anywhere.
             yield ("results/" + path.relative_to(recorder.RESULTS).as_posix(),
                    path.read_text(encoding="utf-8-sig", errors="replace"))
     if only is not None:
@@ -90,6 +90,7 @@ ABOUT = (("frames.csv", "how long each frame took"), ("counters.csv", "processor
          ("watch.csv", "memory and processor, about once a second"), ("events.jsonl", "what the runtime mod reported"),
          ("facts.json", "this PC, the game's settings and its mods"), ("status.json", "when and how it was recorded"),
          ("report.html", "the report"), ("report.json", "the report as data"), ("report.md", "the report as text"),
+         ("live.json", "what the limit was from moment to moment"),
          ("evidence.md", "what was found about ammo and jumping"), ("evidence.json", "the same as data"),
          ("check.txt", "the PC check"), ("system.json", "this PC"), ("crashes.txt", "crash reports, counted by kind"),
          ("crash-groups.txt", "crashes grouped, without names"), ("manifest.txt", "this list"))

@@ -457,6 +457,22 @@ class Inventory(Temp):
         self.assertIn("not a place inside", facts.put_back(self.game, record["record"])[0])
         self.assertFalse((self.dir / "escape.dll").exists())
 
+    def test_a_stop_in_the_middle_can_still_be_undone(self):
+        self.loader()
+        self.put("Pal/Binaries/Win64/xinput1_3.dll")
+        before = sorted(p.name for p in self.win.iterdir())
+        real = os.rename
+
+        def rename(source, target):
+            real(source, target)
+            raise KeyboardInterrupt  # As if the PC went off right after the first file.
+
+        with mock.patch.object(os, "rename", rename), self.assertRaises(KeyboardInterrupt):
+            facts.set_aside(self.game, "loader")
+        record, = facts.set_aside_list(self.game)
+        self.assertEqual(facts.put_back(self.game, record["record"]), [])
+        self.assertEqual(sorted(p.name for p in self.win.iterdir()), before)
+
     def test_a_move_that_fails_leaves_nothing_half_moved(self):
         self.loader()
         self.put("Pal/Binaries/Win64/xinput1_3.dll")
