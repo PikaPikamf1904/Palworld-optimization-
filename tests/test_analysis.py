@@ -296,8 +296,7 @@ class Html(Temp):
         nasty = '<script src="http://x"></script><img src=x onerror=alert(1)>'
         facts = {"system": {"background": [[nasty, 30]]}, "not_read": [nasty],
                  "inventory": {"loader": "unclear", "loader_files": [{"name": nasty}]}}
-        folder = record(self.dir / nasty.replace("/", "_")[:20], [Part(60, gpu=0.9)], facts=facts,
-                        status={"started": nasty})
+        folder = record(self.dir / "r", [Part(60, gpu=0.9)], facts=facts, status={"started": nasty})
         analysis.write(folder)
         page = (folder / "report.html").read_text(encoding="utf-8")
         self.assertNotIn("<script", page)
