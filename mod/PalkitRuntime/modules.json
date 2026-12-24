@@ -14,7 +14,7 @@
       "sides": ["client", "listen", "server"],
       "experimental": true,
       "risk": "At level high, each object count stops the game thread for about 0.1 s on a large world, every 30 s.",
-      "evidence": "Run in the Windows v1.1.1 dedicated server under Wine; never run on a player's game.",
+      "evidence": "Ran at all three levels in the simulated game; at level high in the Windows v1.1.1 dedicated server under Wine with no players. Never run on a player's game.",
       "options": {
         "level": {
           "type": "choice",
@@ -32,7 +32,7 @@
       "sides": ["server"],
       "experimental": true,
       "risk": "What players see or miss near a base has not been checked.",
-      "evidence": "Switches the sources off and back on in the Windows v1.1.1 server under Wine; its speed benefit with this script is not measured.",
+      "evidence": "Switched 28 sources off and back on in the Windows v1.1.1 server under Wine; its speed benefit with this script is not measured.",
       "options": {}
     },
     {
@@ -43,7 +43,7 @@
       "sides": ["server", "listen"],
       "experimental": true,
       "risk": "Uses more memory between clean-ups, and each pause may be somewhat longer. Do not use where memory is short.",
-      "evidence": "The interval changes when collections really happen in the Windows v1.1.1 server under Wine; never tried with players.",
+      "evidence": "In the Windows v1.1.1 server under Wine, changing this interval changed how often clean-ups happened, and the module set and restored it. Never tried with players.",
       "options": {
         "busy-interval": {"type": "number", "default": 60, "min": 30, "max": 120, "help": "Seconds between clean-ups while players are connected. The game uses 30."},
         "calm-seconds": {"type": "number", "default": 120, "min": 30, "max": 600, "help": "After many map areas load at once, use the game's interval for this long."},
@@ -59,7 +59,7 @@
       "sides": ["client", "listen", "server"],
       "experimental": true,
       "risk": "Nearby objects may appear later, and fast flight could outrun loading.",
-      "evidence": "Changes and restores the two settings in the Windows v1.1.1 server under Wine; no effect on a player's game measured, and teleport detection never tried with a real player.",
+      "evidence": "Set and restored the two settings in the Windows v1.1.1 server under Wine with no players. No effect on a player's game measured; teleport detection never tried with a real player.",
       "options": {
         "actor-ms": {"type": "number", "default": 3, "min": 1, "max": 15, "help": "Milliseconds a frame for adding map objects in normal play. The game uses 5."},
         "priority-ms": {"type": "number", "default": 5, "min": 1, "max": 40, "help": "Extra milliseconds a frame for urgent loading in normal play. The game uses 15."},
