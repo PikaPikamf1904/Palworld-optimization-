@@ -11,24 +11,35 @@ import math
 import statistics
 from pathlib import Path
 
-from . import captures, modules, recorder, report, stats
+from . import captures, history, modules, recorder, report, stats
 
 # How sure a finding can be, written down here and copied into the report.
 RULES = {
     "not-gameplay": "high: less than 20 s of gameplay were recorded.",
     "graphics": "high: the graphics chip is busy 90% or more of the frame time over at least 30 s of steady play. "
                 "medium: 90% or more over less than that, or 85 to 90% over at least 30 s. low: 85 to 90% over less.",
-    "processor": "medium: graphics chip busy under 60% over at least 30 s of steady play with no frame limit. "
-                 "low: 60 to 75%, or less play. Never high: palkit cannot see each processor core.",
+    "processor": "medium: graphics chip busy under 60% over at least 30 s of steady play with no frame limit, or under "
+                 "75% while one processor core was 90% or more busy for most of that time. low: 60 to 75% without such "
+                 "a core, less play, or a full core and no graphics data. Never high: palkit cannot see which program "
+                 "fills a core.",
+    "mixed": "medium: over at least 60 s of steady play, 30% or more of the 10 s stretches had the graphics chip busy "
+             "85% or more, and 30% or more had it under 65% with no frame limit. low: the same over less play.",
     "no-single-limit": "low: the graphics chip is busy 75 to 85% and there is no frame limit.",
-    "frame-limit": "high: frames sit on a common limit and the game's settings have V-Sync or that limit on. "
-                   "medium: frames sit on a limit the settings do not explain.",
-    "memory": "high: under 1.0 GB free and Windows read pages back from disk during slow parts. medium: under "
-              "1.0 GB free, or under 1.5 GB with freezes or loading. low: under 1.5 GB without either.",
+    "not-enough-evidence": "low: no graphics chip times were recorded and nothing else explains the frame rate.",
+    "frame-limit": "high: frames sit on a common limit and the game's settings have that limit on. medium: frames sit "
+                   "on a limit the settings do not explain, or there is no graphics data to rule out the chip.",
+    "v-sync": "high: frames sit on a common limit, V-Sync is on and no frame limit of that value is set. medium: "
+              "frames jump between 16.7 and 33.3 ms with V-Sync on, or V-Sync explains an even rate but there is no "
+              "graphics data. low: they jump that way and the setting is not known.",
+    "memory": "high: under 1.0 GB free and Windows read pages back from disk during slow parts. medium: under 1.0 GB "
+              "free for a while, or under 1.5 GB with freezes or loading. low: under 1.5 GB without either, or only "
+              "for a few seconds.",
     "heat": "high: Windows held the processor under 90% of full speed for 10 s or more. medium: any heat limit, or "
             "the processor speed fell by over 10% during steady play.",
     "storage": "medium: during slow parts the drive was busy 80% or more, or one transfer took 50 ms or more. "
                "low: the game is on a hard disk and there were slow parts.",
+    "streaming": "medium: 6 or more hitches, and most of all hitches, came in the same seconds in which the game was "
+                 "loading data. low: 3 to 5. Never high: being at the same time does not show a cause.",
     "shader-stalls": "medium: 4 or more short freezes in steady play with no loading, memory or drive signs. low: 2 or 3. "
                      "Never high: shader and file freezes look the same from outside.",
     "loading": "high: game memory rose 0.5 GB or more during the slow part. medium: it rose less.",
@@ -40,6 +51,33 @@ RULES = {
 ORDER = list(RULES)
 RANK = {"high": 0, "medium": 1, "low": 2}
 NOTES = ("loading", "crashes")  # Worth telling, but not "what is wrong".
+# What the next action costs the player.
+COSTS = {
+    "not-gameplay": "A few minutes of play.",
+    "graphics": "A softer or less sharp picture. Nothing else.",
+    "processor": "Only your time to test. A smaller base or fewer Pals would change how you play.",
+    "mixed": "Your time: two places and two recordings.",
+    "no-single-limit": "A few minutes of play.",
+    "not-enough-evidence": "A few minutes of play.",
+    "frame-limit": "Without a limit the PC runs warmer and louder, and the picture can tear (a visible split).",
+    "v-sync": "Without V-Sync the picture can tear (a visible split), and the PC runs warmer.",
+    "memory": "The programs you close are not there while you play. A restart takes a few minutes.",
+    "heat": "More fan noise, and on battery less playing time.",
+    "storage": "Some waiting. Moving the game takes time and room on the other drive.",
+    "streaming": "Only your time.",
+    "shader-stalls": "Only your time.",
+    "loading": "Nothing.",
+    "background": "What the program does is not available while you play.",
+    "mod-conflict": "Mods stop working until you put the file back.",
+    "crashes": "Only your time.",
+}
+# Which limit of docs/architecture.md a finding stands for. Findings not listed hold back no frame rate.
+LIMITS = {"graphics": "graphics", "processor": "processor", "mixed": "mixed", "no-single-limit": "mixed",
+          "frame-limit": "frame-limit", "v-sync": "frame-limit", "memory": "memory", "heat": "heat",
+          "storage": "storage", "streaming": "loading", "background": "background", "mod-conflict": "mod-conflict"}
+CAPPED = ("frame-limit", "v-sync")  # Frames that sit on a limit are held by it, whatever else is wrong.
+FULL_CORE = 90  # One processor core this busy, in percent, counts as full.
+STUTTER_MS = 50.0  # A hitch is at least this long, and at least twice the usual frame.
 # Windows' own indexing, update and maintenance work: it ends by itself, and a player cannot usefully close it.
 HOUSEKEEPING = ("searchindexer", "searchprotocolhost", "searchfilterhost", "compattelrunner", "taskhostw", "tiworker",
                 "trustedinstaller", "mousocoreworker", "wuauclt", "mscorsvw", "ngentask", "devicecensus", "defrag")
@@ -225,9 +263,24 @@ def segments(seconds):
 
 # ---------------------------------------------------------------- findings
 
-def _finding(name, confidence, title, evidence, alternatives, action):
+def _finding(name, confidence, title, evidence, alternatives, action, cost=None):
     return {"id": name, "confidence": confidence, "title": title, "evidence": evidence, "alternatives": alternatives,
-            "action": action, "rule": RULES[name]}
+            "action": action, "cost": cost or COSTS[name], "rule": RULES[name], "limit": LIMITS.get(name)}
+
+
+def limit_of(findings, mostly_loading=False):
+    """The one thing that holds the frame rate back, as docs/architecture.md names them. `findings` are sorted."""
+    head = next((f for f in findings if f["id"] not in NOTES), None)
+    if head is not None and head["id"] == "not-gameplay":
+        return "not-gameplay"
+    if mostly_loading:
+        return "loading"
+    if head is None:
+        return "unknown"
+    # A loader or mod that is merely there limits nothing. It needs a failed module or a crash in the loader.
+    if head["id"] == "mod-conflict" and head["confidence"] == "low":
+        return "unknown"
+    return head["limit"] or "unknown"
 
 
 def _settings(facts):
@@ -252,13 +305,178 @@ def _capped_by_settings(settings, cap):
     return reasons
 
 
+def quality_level(settings):
+    """The quality level the game is set to (0 is Low), or None if it is not known.
+
+    The game's Low preset leaves one group at 1, so "nearly all at 0 and none above 1" counts as Low.
+    """
+    levels = [captures._number(v) for k, v in settings.items() if k.startswith("sg.") and k != "sg.resolutionquality"]
+    levels = [v for v in levels if v is not None]
+    if not levels:
+        return None
+    return 0 if max(levels) <= 1 and sum(v <= 0 for v in levels) >= 0.8 * len(levels) else max(levels)
+
+
+def _upscaler_on(settings, hardware):
+    """Name of the upscaler in use, or None. The game writes a DLSS mode on every PC; it works on NVIDIA only."""
+    for name in ("FSR", "DLSS"):
+        if name == "DLSS" and "nvidia" not in hardware.lower():
+            continue
+        if settings.get(name.lower() + "mode", "off").lower() not in ("off", "none", ""):
+            return name
+    return None
+
+
+def graphics_action(settings, usual_ms, hardware=""):
+    """What to try for a busy graphics chip, given what the game is set to now.
+
+    At the Low preset there is nothing left to lower: a settings profile would not help, and some values could
+    even make it draw more. FSR (the game draws fewer pixels and enlarges the picture) or a lower resolution is
+    what remains.
+    """
+    level, upscaler = quality_level(settings), _upscaler_on(settings, hardware)
+    if upscaler:
+        pixels = f"{upscaler} is already on: choose its next faster mode, or lower the resolution one step"
+    else:
+        pixels = "turn on FSR (the game draws fewer pixels and enlarges the picture) or lower the resolution one step"
+    if level is not None and level <= 0:
+        text = (f"Your quality options are already at Low, so lowering them or applying a settings profile will not "
+                f"help. In the game's graphics menu, {pixels}, then run Diagnose again.")
+    elif level is not None:
+        text = ("In the game's graphics menu, lower the quality preset one step, then run Diagnose again. If that is "
+                f"not enough, {pixels}.")
+    else:
+        text = f"In the game's graphics menu, {pixels}, then run Diagnose again."
+    # AMD does not recommend FSR frame generation below a base of 60 FPS (docs/low-end.md).
+    return text + (" Leave frame generation off: it is not meant for frame rates this low." if usual_ms > 1000 / 60 else "")
+
+
+def _blocks(rows, size=10):
+    """Full stretches of `size` steady seconds in a row, each a list of timeline entries."""
+    result, block = [], []
+    for entry in rows:
+        if block and entry["t"] != block[-1]["t"] + 1:
+            block = []
+        block.append(entry)
+        if len(block) == size:
+            result.append(block)
+            block = []
+    return result
+
+
+def _full_core(view):
+    """(share of samples with one core full, typical busiest core, typical whole processor), or None."""
+    pairs = [(s["cpu_core_max_pct"], s.get("cpu_pct")) for s in view["rows"] if "cpu_core_max_pct" in s]
+    if len(pairs) < 5:
+        return None
+    whole = [w for _, w in pairs if w is not None]
+    return (sum(core >= FULL_CORE for core, _ in pairs) / len(pairs), statistics.median(core for core, _ in pairs),
+            statistics.median(whole) if whole else None)
+
+
+def _mixed_finding(view):
+    by_second = view["by_second"]
+    blocks = _blocks(view["rows"])
+    if len(blocks) < 3:
+        return []
+    busy = idle = 0
+    for block in blocks:
+        share = _share(block)
+        if share is None:
+            continue
+        frames = [frame for s in block for frame in by_second.get(s["t"], ())]
+        even = len(frames) >= 100 and stats.detect_cap(frames) is not None
+        busy += share >= 85
+        idle += share < 65 and not even
+    if busy < 0.3 * len(blocks) or idle < 0.3 * len(blocks):
+        return []
+    return [_finding(
+        "mixed", "medium" if len(view["rows"]) >= 60 else "low", "The limit changes from place to place",
+        [f"In {busy} of {len(blocks)} stretches of 10 s the graphics chip was busy 85% or more.",
+         f"In {idle} of them it was busy under 65% with no frame limit, so something else held the game back."],
+        ["The quiet stretches were a menu, a map or a cut scene.",
+         "Loading or another program slowed some stretches."],
+        "Run one short Diagnose in a quiet open area and one in your busiest base, without travelling in between.")]
+
+
+def _vsync_steps(view):
+    """With V-Sync, a chip that cannot keep up makes frames jump between 16.7 and 33.3 ms (on a 60 Hz screen)."""
+    frames = view["frames"]
+    if len(frames) < 300:
+        return None
+    fast = sum(abs(f - 1000 / 60) <= 1.0 for f in frames) / len(frames)
+    slow = sum(abs(f - 1000 / 30) <= 1.5 for f in frames) / len(frames)
+    return (fast, slow) if fast >= 0.2 and slow >= 0.2 and fast + slow >= 0.7 else None
+
+
+def _processor_finding(view, share):
+    """`share` is how busy the graphics chip was, or None without that data."""
+    length, core = view["steady_seconds"], _full_core(view)
+    full = core is not None and core[0] >= 0.6
+    numbers = []
+    if share is not None:
+        numbers.append(f"The graphics chip was busy {share:.0f}% of the frame time over {length} s of {view['basis']}.")
+    if core is not None and full:
+        whole = f", while the whole processor was about {core[2]:.0f}% busy" if core[2] is not None else ""
+        numbers.append(f"One processor core was {core[1]:.0f}% busy or more for most of that time{whole}. A game "
+                       "often waits for one core even when the others are idle.")
+    if share is None:
+        confidence = "low"
+    elif length >= 30 and (share < 60 or full):
+        confidence = "medium"
+    else:
+        confidence = "low"
+    return _finding(
+        "processor", confidence, "The processor is probably the limit", numbers,
+        ["A frame limit palkit did not recognise.", "The drive or memory holding the game up.",
+         "Another program using that core."],
+        "Stand somewhere with few Pals and buildings for a minute. If the frame rate rises a lot, it is the processor. "
+        "Lower graphics settings will not help much.")
+
+
+def _limit_finding(view, cap):
+    """The frame rate sits on `cap`: the game's frame limit, V-Sync, or something palkit cannot see."""
+    settings, share = view["settings"], view["share"]
+    reasons = _capped_by_settings(settings, cap)
+    vsync = settings.get("busevsync", "").lower() == "true"
+    limit = captures._number(settings.get("frameratelimit"))
+    only_vsync = vsync and not (limit and abs(limit - cap) < 1)
+    numbers = [f"Most frames of steady play took {1000 / cap:.1f} ms.", *[r[0].upper() + r[1:] + "." for r in reasons]]
+    if share is not None:
+        numbers.append(f"The graphics chip was busy {share:.0f}% of the frame time, so it had time to spare.")
+    else:
+        numbers.append("There are no graphics chip times, so palkit cannot rule out that the chip is the limit too.")
+    name = "v-sync" if only_vsync else "frame-limit"
+    confidence = "medium" if share is None or not reasons else "high"
+    title = f"V-Sync holds the frame rate at {cap} FPS" if only_vsync else f"The frame rate is held at {cap} FPS"
+    return _finding(name, confidence, title, numbers,
+                    ["The screen's refresh rate or the driver's own limit.", "A menu or a very quiet scene."],
+                    "To see what the PC can do, turn off V-Sync and the frame limit for one Diagnose run.")
+
+
 def _gameplay_findings(view):
     """Limits of the graphics chip, processor and frame rate, from steady play (or all play if there is little)."""
-    found = []
     share, cap, length, settings = view["share"], view["cap"], view["steady_seconds"], view["settings"]
+    core = _full_core(view)
     if share is None:
-        return found
+        if cap and _capped_by_settings(settings, cap):
+            return [_limit_finding(view, cap)]
+        if core is not None and core[0] >= 0.6:
+            return [_processor_finding(view, None)]
+        numbers = ["No graphics chip times were recorded, so palkit cannot tell the graphics chip from the processor."]
+        if cap:
+            numbers.append(f"Frames came at an even {cap} FPS, which can be a limit or a busy chip.")
+        return [_finding("not-enough-evidence", "low", "Not enough was measured to name a limit", numbers,
+                         ["Any part of the PC could be the limit."],
+                         "Run Diagnose again. On Linux, check that MangoHud's launch options are set; on Windows, run "
+                         "it as administrator.")]
+    share = round(share, 1)  # So that a chip that is 90% busy counts as that, whatever the last decimals say.
     kind = report.main_limit(share, cap)
+    if kind == "cap" and share >= 85:
+        kind = "mixed"  # A nearly saturated chip is never called a frame limit; the cap is mentioned beside it.
+    mixed = _mixed_finding(view) if share < 85 else []
+    if mixed:
+        return mixed
     numbers = [f"The graphics chip was busy {share:.0f}% of the frame time over {length} s of {view['basis']}."]
     if view["share_all"] is not None and abs(view["share_all"] - share) >= 2:
         numbers.append(f"Over the whole recording, menus and loading included: {view['share_all']:.0f}%.")
@@ -270,30 +488,26 @@ def _gameplay_findings(view):
             numbers.append(f"Frames came at an even {cap} FPS. If V-Sync or a frame limit is on, turn it off and look again.")
         confidence = ("high" if length >= 30 else "medium") if share >= 90 else ("medium" if length >= 30 else "low")
         title = "The graphics chip is at its limit" if share >= 90 else "The graphics chip does most of the waiting"
-        found.append(_finding(
-            "graphics", confidence, title, numbers,
-            ["A graphics driver problem.", "Heat or a power saving mode slowing the chip."],
-            "In the game's graphics menu, turn on FSR or lower the resolution one step, then run Diagnose again." +
-            # AMD does not recommend FSR frame generation below a base of 60 FPS (docs/low-end.md).
-            (" Leave frame generation off: it is not meant for frame rates this low." if view["usual_ms"] > 1000 / 60 else "")))
-    elif kind == "cap":
-        reasons = _capped_by_settings(settings, cap)
-        found.append(_finding(
-            "frame-limit", "high" if reasons else "medium", f"The frame rate is held at {cap} FPS",
-            [f"Most frames of steady play took {1000 / cap:.1f} ms.", *[r[0].upper() + r[1:] + "." for r in reasons], *numbers],
-            ["The screen's refresh rate or the driver's own limit.", "A menu or a very quiet scene."],
-            "To see what the PC can do, turn off V-Sync and the frame limit for one Diagnose run."))
-    elif kind == "processor":
-        confidence = "medium" if share < 60 and length >= 30 else "low"
-        found.append(_finding(
-            "processor", confidence, "The processor is probably the limit", numbers,
-            ["A frame limit palkit did not recognise.", "The drive or memory holding the game up."],
-            "Stand somewhere with few Pals and buildings for a minute. If the frame rate rises a lot, it is the processor."))
-    else:
-        found.append(_finding(
-            "no-single-limit", "low", "No single part is clearly the limit", numbers,
-            ["The limit changes from place to place."], "Run Diagnose again at the place that feels worst."))
-    return found
+        return [_finding("graphics", confidence, title, numbers,
+                         ["A graphics driver problem.", "Heat or a power saving mode slowing the chip."],
+                         graphics_action(settings, view["usual_ms"],
+                                         str(_dict(view["facts"].get("system")).get("hardware"))))]
+    steps = _vsync_steps(view)
+    vsync = settings.get("busevsync", "").lower()
+    if kind == "cap" and not (steps and vsync != "false"):
+        return [_limit_finding(view, cap)]
+    if steps and vsync != "false":
+        return [_finding(
+            "v-sync", "medium" if vsync == "true" else "low", "Frames jump between 60 and 30 FPS, as V-Sync makes them",
+            [f"{steps[0]:.0%} of frames took 16.7 ms and {steps[1]:.0%} took 33.3 ms, with little in between.",
+             *(["V-Sync is on in the game's settings."] if vsync == "true" else []), *numbers],
+            ["The driver's own frame pacing.", "Two different places with two different frame rates."],
+            "Set the game's frame limit to 30, or turn V-Sync off, then run Diagnose again. Either usually feels "
+            "steadier than jumping between the two.")]
+    if kind == "processor" or (core is not None and core[0] >= 0.6):
+        return [_processor_finding(view, share)]
+    return [_finding("no-single-limit", "low", "No single part is clearly the limit", numbers,
+                     ["The limit changes from place to place."], "Run Diagnose again at the place that feels worst.")]
 
 
 def _memory_finding(view):
@@ -304,18 +518,29 @@ def _memory_finding(view):
     slow = [s for s in rows if s["label"] in ("loading", "stall")]
     paging = max((s.get("pages_in_per_s", 0) for s in slow), default=0)
     hitches = view["hitches_per_min"]
-    low = min(free)
-    if low < 1.0:
+    low, under = min(free), sum(v < 1.5 for v in free)
+    # A dip of a few samples that nothing slow happened in may well be harmless.
+    brief = under <= 3 and under < 0.1 * len(free) and paging < 500 and \
+        not any(s.get("ram_available_gb", 9) < 1.5 for s in slow)
+    if brief:
+        confidence = "low"
+    elif low < 1.0:
         confidence = "high" if paging >= 500 else "medium"
     else:
         confidence = "medium" if slow or hitches >= 10 else "low"
     evidence = [f"Only {low:.1f} GB of memory was free at the lowest point.",
-                f"Free memory was under 1.5 GB for {sum(v < 1.5 for v in free)} of {len(free)} s."]
+                f"Free memory was under 1.5 GB in {under} of {len(free)} samples."]
     game = [s["game_ram_gb"] for s in rows if "game_ram_gb" in s]
     if game:
         evidence.append(f"The game used {min(game):.1f} to {max(game):.1f} GB.")
     if paging >= 500:
         evidence.append(f"Windows read {paging:.0f} pages a second back from disk during a slow part.")
+    promised = [(s["commit_used_gb"], s["commit_limit_gb"]) for s in rows
+                if "commit_used_gb" in s and s.get("commit_limit_gb")]
+    if promised and max(used / most for used, most in promised) >= 0.9:
+        used, most = max(promised, key=lambda pair: pair[0] / pair[1])
+        evidence.append(f"Windows had promised programs {used:.1f} of the {most:.1f} GB it can give. Near that "
+                        "point programs can close by themselves.")
     big = [p for p in view["big_programs"]
            if p.lower() not in SYSTEM_NAMES and not p.lower().startswith(("palworld", *HOUSEKEEPING, *SECURITY))]
     action = "Close other programs" + (f" (using the most: {', '.join(big[:3])})" if big else " (browsers first)") + \
@@ -341,6 +566,21 @@ def _heat_finding(view):
     return [_finding("heat", "high" if held >= 10 else "medium", "Heat is slowing the PC", evidence,
                      ["A power saving mode, or the battery.", "Less work later in the recording."],
                      "Plug in, choose the Windows power mode 'Best performance', give the vents room, and run Diagnose again.")]
+
+
+def _streaming_finding(view):
+    stutter = view["stutter"]
+    events = [e for e in stutter["moments"] if e["kind"] != "loading"]
+    loading = [e for e in events if e["kind"] in ("streaming", "storage")]
+    if len(loading) < 3 or len(loading) < 0.5 * len(events):
+        return []
+    return [_finding(
+        "streaming", "medium" if len(loading) >= 6 else "low", "Short hitches while the game was loading data",
+        [f"{len(loading)} of {len(events)} hitches came in the same seconds in which the game's memory grew or the "
+         f"drive was busy (a hitch here is a frame of {stutter['threshold_ms']:.0f} ms or more).",
+         "Being at the same time does not show that the loading caused them."],
+        ["Shaders being prepared for the first time.", "A mod that reacts to new things appearing."],
+        "Travel the same way twice in one recording. Hitches that are gone the second time were first-time loading.")]
 
 
 def _storage_finding(view):
@@ -455,6 +695,7 @@ def _mod_findings(view):
         evidence.append(f"palkit's runtime modules failed: {', '.join(runtime['failed'])}.")
     if not evidence:
         return []
+    evidence += [str(text)[:200] for text in _list(_dict(view["facts"].get("mod_states")).get("problems"))[:4]]
     ours_only = loader == "ue4ss" and not others and not in_stack and set(loaded) <= {"PalkitRuntime"} and \
         "PalkitRuntime" in loaded
     if ours_only and not runtime["failed"]:
@@ -486,6 +727,224 @@ def _crash_finding(view):
         action = "Install the current graphics driver from the PC maker or the chip maker, then watch for new crashes."
     return [_finding("crashes", "high", "The game has crashed before", evidence,
                      ["Old reports may come from an earlier game version or a removed mod."], action)]
+
+
+# ---------------------------------------------------------------- stutter
+
+def _near(by_second, at, key, reach=2):
+    return [by_second[t][key] for t in range(at - reach, at + reach + 1) if t in by_second and key in by_second[t]]
+
+
+def _surroundings(by_second, at):
+    """What else was measured within two seconds of second `at`: (kind, plain sentences)."""
+    free = _near(by_second, at, "ram_available_gb")
+    pages = max(_near(by_second, at, "pages_in_per_s"), default=0)
+    idle = _near(by_second, at, "disk_idle_pct")
+    busy = 100 - min(idle) if idle else 0
+    memory = _near(by_second, at, "game_ram_gb")
+    grew = max(memory) - memory[0] if len(memory) > 1 else 0
+    heat = min(_near(by_second, at, "heat_limit_pct"), default=100)
+    said = []
+    if grew >= 0.05:
+        said.append(f"the game's memory grew by {grew:.2f} GB")
+    if free and min(free) < 1.5:
+        said.append(f"only {min(free):.1f} GB of memory was free")
+    if pages >= 500:
+        said.append(f"Windows read {pages:.0f} pages a second back from disk")
+    if busy >= 60:
+        said.append(f"the drive was {busy:.0f}% busy")
+    if heat < 100:
+        said.append(f"Windows held the processor to {heat:.0f}% of full speed")
+    if pages >= 500 or (free and min(free) < 1.0):
+        kind = "memory"
+    elif busy >= 80:
+        kind = "storage"
+    elif grew >= 0.05:
+        kind = "streaming"
+    else:
+        kind = "alone"
+    return kind, said
+
+
+def _period(times):
+    """(seconds between repeats, share of gaps that fit), or (None, 0) if the moments do not repeat evenly."""
+    gaps = [b - a for a, b in zip(times, times[1:]) if b - a >= 2]
+    if len(gaps) < 4:
+        return None, 0
+    middle = statistics.median(gaps)
+    fits = [g for g in gaps if abs(g - middle) <= max(1.0, 0.1 * middle)]
+    if len(fits) < 0.7 * len(gaps) or not 2 <= middle <= 180:
+        return None, 0
+    return round(statistics.fmean(fits), 1), len(fits) / len(gaps)
+
+
+def _pacing(times, frames, labels):
+    """How uneven frames follow each other in steady play: the usual step between two, as a share of a frame."""
+    steps, sizes, before = [], [], None
+    for at, frame in zip(times, frames):
+        if labels.get(int(at)) != "steady":
+            before = None
+            continue
+        if before is not None:
+            steps.append(abs(frame - before))
+            sizes.append(frame)
+        before = frame
+    if len(steps) < 300:
+        return None
+    middle = statistics.median(sizes)
+    return round(statistics.fmean(sorted(steps)[:int(len(steps) * 0.98)]) / middle, 2) if middle else None
+
+
+def mod_moments(events, status):
+    """[(second of the recording, module, what happened)] that the runtime mod did or had done to it.
+
+    Its clock is the PC's clock in whole seconds. The recording began at capture_epoch on the same clock.
+    """
+    start = _number(status.get("capture_epoch"))
+    found = []
+    for event in events if start is not None else []:
+        mod = str(event.get("mod") or "runtime")[:40]
+        if event["ev"] == "action":
+            found.append((event["t"] - start, mod, str(event.get("what") or "action")[:60]))
+        elif event["ev"] == "module" and event.get("state") in ("on", "off"):
+            found.append((event["t"] - start, mod, f"switched {event['state']}"))
+        elif event["ev"] == "world":
+            found.append((event["t"] - start, "runtime", "a world was loaded or left"))
+    return sorted(found)
+
+
+def stutter(times, frames, seconds, usual, events, status, threshold=None):
+    """The hitches of a recording: how many, what they came with, whether they repeat, and the worst ones.
+
+    A hitch is a frame of at least `threshold` ms. By default that is 50 ms and twice the usual frame.
+    Hitches less than a second apart count as one. Coming at the same time as something is never called the cause.
+    """
+    by_second = {s["t"]: s for s in seconds}
+    labels = {s["t"]: s["label"] for s in seconds}
+    threshold = float(threshold or max(STUTTER_MS, 2 * (usual or 0)))
+    moments = []
+    for at, frame in zip(times, frames):
+        if frame >= threshold and labels.get(int(at), "menu") != "menu":
+            if moments and at - moments[-1]["at"] < 1.0:
+                moments[-1]["ms"] = max(moments[-1]["ms"], frame)
+                moments[-1]["frames"] += 1
+            else:
+                moments.append({"at": at, "ms": frame, "frames": 1})
+    actions = mod_moments(events, status)
+    for moment in moments:
+        second = int(moment["at"])
+        kind, said = _surroundings(by_second, second)
+        if labels[second] == "loading":
+            kind = "loading"
+        mods = [(mod, what) for when, mod, what in actions if moment["at"] - 2 <= when <= moment["at"] + 1]
+        said += [f"runtime mod: {mod} {what}" for mod, what in mods[:3]]
+        moment.update(t=second, at=round(moment["at"], 1), ms=round(moment["ms"]), part=labels[second], kind=kind,
+                      nearby=said, mods=sorted({mod for mod, _ in mods}))
+    played = sum(1 for s in seconds if s["label"] != "menu")
+    # How often a hitch would fall next to a mod action by chance alone: the share of play those seconds cover.
+    near, by_chance = collections.Counter(mod for m in moments for mod in m["mods"]), {}
+    for mod in near:
+        covered = set()
+        for when, name, _ in actions:
+            if name == mod:
+                covered.update(t for t in range(int(when) - 1, int(when) + 3) if labels.get(t, "menu") != "menu")
+        by_chance[mod] = round(len(moments) * len(covered) / played, 1) if played else 0
+    period, share = _period([m["at"] for m in moments if m["kind"] != "loading"])
+    return {"threshold_ms": round(threshold, 1), "count": len(moments),
+            "per_min": round(len(moments) / (played / 60), 1) if played else None,
+            "kinds": dict(collections.Counter(m["kind"] for m in moments).most_common()),
+            "period_s": period, "period_share": round(share, 2), "pacing": _pacing(times, frames, labels),
+            "near_mod": dict(near), "by_chance": by_chance, "moments": moments}
+
+
+def worst_moments(found, most=8):
+    return sorted(found["moments"], key=lambda m: -m["ms"])[:most]
+
+
+def stutter_text(found):
+    """Plain sentences about the stutter, the important ones first."""
+    pacing = ["Frames follow each other unevenly (bad pacing), which can feel jerky even at a good frame rate."] \
+        if found["pacing"] is not None and found["pacing"] >= 0.25 else []
+    if not found["count"]:
+        return [f"No frame took {found['threshold_ms']:.0f} ms or longer during play.", *pacing]
+    kinds = {"loading": "while an area loaded", "memory": "when memory was short", "storage": "when the drive was busy",
+             "streaming": "while the game's memory grew", "alone": "with nothing else showing"}
+    lines = [f"{found['count']} hitches of {found['threshold_ms']:.0f} ms or more ({found['per_min']} a minute of play): "
+             + ", ".join(f"{count} {kinds[kind]}" for kind, count in found["kinds"].items()) + "."]
+    if found["period_s"]:
+        lines.append(f"Many came about every {found['period_s']:.0f} s. Something on a timer can do that, for example "
+                     "the game tidying up its memory, a saved game or another program. Which one is not known.")
+    lines += pacing
+    for mod, count in found["near_mod"].items():
+        if count >= 2 and count > 1.5 * found["by_chance"][mod]:
+            lines.append(f"{count} hitches came within 2 s of something the runtime mod's '{mod}' did; by chance alone "
+                         f"about {found['by_chance'][mod]:.0f} would. Being close in time does not show a cause. "
+                         "Turn that module off, record the same thing again, and compare.")
+    lines.append("What happens at the same time as a hitch is listed with it. That is not the same as its cause.")
+    return lines
+
+
+# ---------------------------------------------------------------- what was not measured
+
+def _coverage(rows, key):
+    """(share of the seconds from the first to the last that hold `key` within 3 s, last second with it)."""
+    have = [s["t"] for s in rows if key in s]
+    if not have:
+        return 0.0, None
+    covered = {t + d for t in have for d in range(-3, 4)}
+    return sum(s["t"] in covered for s in rows) / len(rows), have[-1]
+
+
+def missing_parts(recording, seconds, played):
+    """[{"what", "means"}]: every part of the picture that is not there, and what that does to the answer."""
+    status, facts = recording["status"], recording["facts"]
+    found = []
+
+    def missing(what, means):
+        found.append({"what": what, "means": means})
+
+    rows = played or seconds
+    wanted = status.get("collectors")
+    wanted = set(wanted) if isinstance(wanted, list) else None  # None: an older recording, or an imported one.
+    kinds = (("Graphics chip times", ("gpu_of",), "which part limits the frame rate cannot be said for certain"),
+             ("Processor use", ("cpu_pct", "cpu_core_max_pct", "cpu_performance_pct"),
+              "a busy processor cannot be confirmed"),
+             ("Each processor core", ("cpu_core_max_pct",), "one full core, which can hold a game back, cannot be seen"),
+             ("Memory", ("ram_available_gb",), "memory that is nearly full cannot be seen"),
+             ("Drive activity", ("disk_idle_pct",), "a busy drive during freezes cannot be seen"),
+             ("Heat limits", ("heat_limit_pct", "cpu_performance_pct"), "slowing because of heat cannot be judged"))
+    for what, keys, means in kinds:
+        if keys == ("gpu_of",):
+            have = [s["t"] for s in rows if s.get("gpu_of")]
+            share = len(have) / max(1, sum(bool(s["n"]) for s in rows))
+            last = have[-1] if have else None
+        else:
+            share, last = max((_coverage(rows, key) for key in keys), key=lambda pair: pair[0])
+        if not share:
+            missing(what, means + ".")
+        elif share < 0.8 and rows:
+            missing(f"{what} for part of the time", f"it was measured for {share:.0%} of play, the last at {last} s; "
+                    f"{means} for the rest.")
+    for text in _list(status.get("missing")):
+        missing(str(text)[:200], "what that would have shown is not in the answer.")
+    if wanted is not None and "counters" in wanted and status.get("missing_counters"):
+        names = ", ".join(str(n)[:60] for n in _list(status.get("missing_counters"))[:8])
+        missing(f"Windows did not offer these counters: {names}", "what they measure is not in the answer.")
+    if not _dict(facts.get("system")).get("game_settings"):
+        missing("The game's own settings", "palkit does not know what quality, resolution or frame limit the game used.")
+    if facts.get("other_account"):
+        missing("The signed-in player's files", "this window ran under another Windows account, so the settings and "
+                "crash reports looked at may not be the player's.")
+    for part in _list(facts.get("not_read")):
+        missing(f"Not read: {str(part)[:100]}", "it is not in the answer.")
+    reason = str(status.get("stop_reason") or "")
+    if status.get("crashed"):
+        missing("The end of the session", "the game crashed, so the recording stops there.")
+    elif reason in ("capture ended", "the disk is nearly full", "Windows would not say whether the game is running"):
+        missing("The end of the session", f"the recording stopped early ({reason}).")
+    if recording["damaged_events"]:
+        missing(f"{recording['damaged_events']} damaged line(s) of the runtime mod's log", "they were skipped.")
+    return found
 
 
 def runtime_summary(events, status, seconds):
@@ -533,6 +992,8 @@ def _summary(findings, view):
                              "Turn that module off and compare.")
     for part in _list(view["facts"].get("not_read")):
         notes.append(f"Not read: {part}")
+    if _dict(view["facts"].get("system")).get("on_battery") is True:
+        notes.append("The PC ran on battery. Plug it in for numbers you can compare.")
     if head is None:
         return {"headline": "Nothing stands out as slowing the game", "confidence": "low",
                 "action": "Run Diagnose again at the place and time that feels worst.", "also": [], "notes": notes}
@@ -541,8 +1002,15 @@ def _summary(findings, view):
             "notes": notes}
 
 
-def diagnose(recording):
-    """The whole result for a loaded recording, as plain data."""
+def _by_second(times, frames):
+    result = collections.defaultdict(list)
+    for at, frame in zip(times, frames):
+        result[int(at)].append(frame)
+    return result
+
+
+def diagnose(recording, stutter_ms=None):
+    """The whole result for a loaded recording, as plain data. `stutter_ms` sets how long a frame counts as a hitch."""
     seconds = per_second(recording["times"], recording["frames"], recording["gpu"], recording["series"])
     seen_play = _number(recording["status"].get("gameplay_at"))
     usual = label(seconds, 0 if seen_play is None else seen_play - 10)
@@ -568,6 +1036,9 @@ def diagnose(recording):
             "cap": cap, "usual_ms": usual, "settings": _settings(facts), "facts": facts, "drive": pc.get("disk_media"),
             "big_programs": [str(p) for p in _list(pc.get("top_memory_programs"))],
             "hitches_per_min": (metrics["played"] or {}).get("hitches_per_min", 0),
+            "rows": rows, "frames": frames, "by_second": _by_second(recording["times"], recording["frames"]),
+            "stutter": stutter(recording["times"], recording["frames"], seconds, usual, recording["events"],
+                               recording["status"], stutter_ms),
             "runtime": runtime_summary(recording["events"], recording["status"], seconds)}
     findings = []
     if len(played) < 20 or len(groups["played"]) < 100:
@@ -583,20 +1054,38 @@ def diagnose(recording):
             "Run Diagnose again, load your world and play for a few minutes."))
     else:
         findings += _gameplay_findings(view) + _memory_finding(view) + _heat_finding(view) + _storage_finding(view)
-        findings += _stall_findings(view) + _loading_finding(view)
+        findings += _streaming_finding(view) + _stall_findings(view) + _loading_finding(view)
     findings += _background_finding(view) + _mod_findings(view) + _crash_finding(view)
-    findings.sort(key=lambda f: (f["id"] != "not-gameplay", f["id"] in NOTES, RANK[f["confidence"]], ORDER.index(f["id"])))
+    findings.sort(key=lambda f: (f["id"] != "not-gameplay", f["id"] in NOTES, f["id"] not in CAPPED,
+                                 RANK[f["confidence"]], ORDER.index(f["id"])))
     status = recording["status"]
-    return {"recording": recording["folder"].name, "seconds": len(seconds), "frames": len(recording["frames"]),
+    result = {"recording": recording["folder"].name, "seconds": len(seconds), "frames": len(recording["frames"]),
             "gameplay_seconds": len(played), "steady_seconds": len(steady),
             "usual_frame_ms": None if usual is None else round(usual, 1), "metrics": metrics,
             "frame_limit_seen": cap, "gpu_busy_steady_pct": None if view["share"] is None else round(view["share"], 1),
             "gpu_busy_all_pct": None if view["share_all"] is None else round(view["share_all"], 1),
             "segments": view["segments"], "findings": findings, "summary": _summary(findings, view),
             "runtime": view["runtime"], "damaged_events": recording["damaged_events"], "status": status, "facts": facts,
-            "timeline": [{"t": s["t"], "label": s["label"],
-                          **{k: round(s[k], 3) for k in ("median", "max", "ram_available_gb", "game_ram_gb") if k in s}}
-                         for s in seconds]}
+            "limit": limit_of(findings, sum(s["label"] == "loading" for s in played) * 2 > len(played) >= 20),
+            "missing": missing_parts(recording, seconds, played), "stutter": view["stutter"],
+            "worst": worst_moments(view["stutter"]), "stutter_text": stutter_text(view["stutter"]),
+            "events": [{"t": round(when), "module": mod, "what": what}
+                       for when, mod, what in mod_moments(recording["events"], status)
+                       if 0 <= when <= len(seconds) + 2][:500],
+            "timeline": [_point(s) for s in seconds]}
+    result["record"] = history.record(result)
+    return result
+
+
+def _point(entry):
+    """One second of the timeline as the report keeps it."""
+    point = {"t": entry["t"], "label": entry["label"], "n": entry["n"],
+             **{k: round(entry[k], 3) for k in ("median", "max", "ram_available_gb", "game_ram_gb") if k in entry}}
+    if entry["n"]:
+        point["ms"] = round(entry["ms"], 1)
+        if entry["gpu_of"]:
+            point["gpu"] = round(100 * entry["gpu_ms"] / entry["gpu_of"], 1)
+    return point
 
 
 def summary_text(result):
@@ -610,6 +1099,9 @@ def summary_text(result):
         lines += ["", f"In play: {steady['avg_fps']:.0f} FPS on average, slowest moments {steady['low_1pct_fps']:.0f} FPS."]
     if summary["notes"]:
         lines += [""] + [f"Note: {note}" for note in summary["notes"]]
+    if result.get("missing"):
+        lines += ["", "Not measured: " + "; ".join(part["what"] for part in result["missing"]) +
+                  ". The report says what that means."]
     return "\n".join(lines)
 
 
@@ -618,9 +1110,16 @@ def to_markdown(result):
     for finding in result["findings"]:
         lines += [f"### {finding['title']} ({finding['confidence']} confidence)", ""]
         lines += [f"- {text}" for text in finding["evidence"]]
-        lines += [f"- Next: {finding['action']}", f"- Could also be: {' '.join(finding['alternatives'])}",
+        lines += [f"- Next: {finding['action']}", f"- What that costs: {finding['cost']}",
+                  f"- Could also be: {' '.join(finding['alternatives'])}",
                   f"- Confidence rule: {finding['rule']}", ""]
-    lines += ["## For developers", "", program_line(result["facts"]), "", f"{result['seconds']} s recorded, {result['frames']} frames, "
+    lines += ["## Stutter", ""] + [f"- {text}" for text in result["stutter_text"]]
+    if result["worst"]:
+        lines += ["", "| At (s) | Longest frame (ms) | Part | What else was measured then |", "|---|---|---|---|"]
+        lines += [f"| {m['t']} | {m['ms']} | {m['part']} | {'; '.join(m['nearby']) or 'nothing'} |" for m in result["worst"]]
+    lines += ["", "## Not measured", ""]
+    lines += [f"- {part['what']}: {part['means']}" for part in result["missing"]] or ["- Nothing that was asked for."]
+    lines += ["", "## For developers", "", program_line(result["facts"]), "", f"{result['seconds']} s recorded, {result['frames']} frames, "
               f"{result['gameplay_seconds']} s of play ({result['steady_seconds']} s steady).", "",
               "| From (s) | To (s) | Part | FPS | Longest frame (ms) | Graphics busy (%) | Game memory change (GB) |",
               "|---|---|---|---|---|---|---|"]
@@ -639,15 +1138,18 @@ def to_markdown(result):
     return "\n".join(lines)
 
 
-def write(folder):
+def write(folder, stutter_ms=None):
     """Analyse a recording and save report.md, report.json and report.html beside it. Returns the result."""
     from . import webreport
     recording = load(folder)
-    result = diagnose(recording)
+    result = diagnose(recording, stutter_ms)
     target = recording["folder"]
     (target / "report.md").write_text(to_markdown(result), encoding="utf-8", errors="replace")
     (target / "report.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
-    (target / "report.html").write_text(webreport.render(result), encoding="utf-8", errors="replace")
+    when = result["record"]["when"]
+    earlier = [r for r in history.records(target.parent)
+               if r["id"] != target.name and (not when or str(r.get("when") or "") < when)]
+    (target / "report.html").write_text(webreport.render(result, earlier), encoding="utf-8", errors="replace")
     return result
 
 

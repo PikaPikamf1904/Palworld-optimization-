@@ -8,4 +8,5 @@ PalAmmo-*.txt
 AmmoTest-*
 /dist/
 /save-backups/
+/my-settings/
 palkit-bundle-*.zip

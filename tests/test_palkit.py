@@ -181,12 +181,25 @@ class ProfileTest(Temp):
         return self.write("Engine.ini", text)
 
     def test_shipped_config_is_valid(self):
-        config = profiles.load_config()
-        self.assertTrue(set(config["profiles"]["vanilla-plus"]["settings"])
-                        <= set(config["profiles"]["low-end"]["settings"]))
+        config = profiles.load_config(custom=False)
+        order = ["vanilla-plus", "balanced", "performance", "potato"]
+        for less, more in zip(order, order[1:]):
+            self.assertLess(set(config["profiles"][less]["settings"]), set(config["profiles"][more]["settings"]))
+        self.assertEqual(set(config["profiles"]), {*order, "steam-machine", "experimental"})
+        for name, profile in config["profiles"].items():
+            for key in ("title", "description", "hardware", "limitations", "visual", "validation"):
+                self.assertTrue(profile[key].strip(), (name, key))
         for item in config["settings"]:
             self.assertIn(item["evidence"], ("hypothesis", "measured"))
-            self.assertTrue(item["visual_cost"].strip() and item["risk"].strip())
+            self.assertTrue(item["visual_cost"].strip() and item["risk"].strip() and item["title"].strip())
+            self.assertLessEqual(item["min"], item["value"])
+            self.assertLessEqual(item["value"], item["max"])
+            self.assertIn(item["when"], ("live", "launch"))
+            self.assertIn(item["cost"], (0, 1, 2, 3))
+            self.assertTrue(set(item["helps"]) <= {"graphics", "processor", "memory", "hitches"} and item["helps"])
+            if "preset" in item:
+                self.assertTrue(item["preset"]["key"].startswith("sg."))
+                self.assertEqual(len(item["preset"]["values"]), 4)
 
     def test_round_trip_is_byte_identical(self):
         for text in ("[Core.System]\r\nPaths=../a\r\nPaths=../b\r\n", "[A]\nx=1\n\n\n[B]\n+y=2\n", "; note\n"):
@@ -934,7 +947,7 @@ class BackupTest(Temp):
             backup.backup(self.saves, self.dir / "copies")
 
     def test_no_command_writes_to_saves(self):
-        """Static guard: only backup.py mentions the save folder, and only as a source."""
+        """Static guard: only backup.py mentions the save folder, and there only restore() changes anything in it."""
         for path in (ROOT / "palkit").glob("*.py"):
             text = path.read_text(encoding="utf-8")
             if path.name not in ("backup.py", "system.py"):
@@ -1007,6 +1020,32 @@ class BundleTest(Temp):
                              ("driver 32.0.101.7095, build 1.1.1.106792", "driver 32.0.101.7095, build 1.1.1.106792")):
             self.assertEqual(bundle.scrub(text), wanted)
 
+    def test_the_zip_lists_what_is_in_it_and_holds_nothing_private(self):
+        results = self.dir / "results" / "diagnose-20260101-000000"
+        results.mkdir(parents=True)
+        private = ("Zelda Person", "ZELDAPC", "76561198012345678", "203.0.113.7", "zelda@example.com",
+                   "0123456789ABCDEF0123456789ABCDEF", "Secret Games")
+        (results / "facts.json").write_text(json.dumps({
+            "a": "D:\\Secret Games\\steamapps\\Palworld.exe", "b": private[2] + " " + private[3] + " " + private[4],
+            "c": "C:\\Users\\Zelda Person\\AppData", "d": f"SaveGames/{private[5]}/Level.sav",
+            "e": "ZELDAPC", "f": "/mnt/Secret Games/SteamLibrary/x.pak"}))
+        (results / "Level.sav").write_bytes(b"private")
+        with mock.patch.object(recorder, "RESULTS", self.dir / "results"), \
+                mock.patch.object(bundle.platform, "node", return_value="ZELDAPC"), \
+                mock.patch.object(bundle.getpass, "getuser", return_value="Zelda Person"):
+            listed = bundle.manifest(results)
+            target = bundle.create(self.dir / "b.zip", only=results)
+        with zipfile.ZipFile(target) as archive:
+            names = archive.namelist()
+            text = "\n".join(archive.read(name).decode("utf-8") for name in names)
+        for secret in private:
+            self.assertNotIn(secret, text)
+        self.assertFalse([name for name in names if name.endswith(".sav")])
+        self.assertEqual([f["name"] for f in listed["files"]], [name for name in names if name != "manifest.txt"])
+        self.assertTrue(listed["files"][0]["replaced"])
+        for f in listed["files"]:
+            self.assertIn(f["name"], text)
+
     def test_names_in_any_alphabet_are_removed(self):
         results = self.dir / "results" / "r"
         results.mkdir(parents=True)
@@ -1027,6 +1066,17 @@ class BundleTest(Temp):
                 self.assertNotIn(part, text)
             self.assertIn("(name)", text)
             self.assertIn("was damaged", text)
+
+    @unittest.skipIf(system.IS_WINDOWS, "links need extra rights on Windows")
+    def test_bundle_does_not_follow_links(self):
+        folder = self.dir / "results" / "diagnose-1"
+        folder.mkdir(parents=True)
+        (self.dir / "private.txt").write_text("not for others")
+        (folder / "notes.txt").symlink_to(self.dir / "private.txt")
+        (folder / "report.md").write_text("a report")
+        with mock.patch.object(recorder, "RESULTS", self.dir / "results"):
+            with zipfile.ZipFile(bundle.create(self.dir / "b.zip", only=folder)) as archive:
+                self.assertEqual(archive.namelist(), ["results/diagnose-1/report.md", "manifest.txt"])
 
     def test_bundle_never_holds_saves(self):
         results = self.dir / "results" / "r"

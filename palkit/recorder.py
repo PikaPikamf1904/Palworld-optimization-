@@ -60,38 +60,45 @@ def presentmon_command(exe, output, seconds):
             "--terminate_after_timed", "--terminate_on_proc_exit", "--no_console_stats", "--no_track_input", "--session_name", "palkit", "--stop_existing_session"]
 
 
-def counter_paths(pid):
-    return [r"\Processor Information(_Total)\% Processor Utility",
-            r"\Processor Information(_Total)\% Processor Performance", r"\Memory\Available MBytes",
-            r"\Process(Palworld-Win64-Shipping)\Working Set",
-            r"\Thermal Zone Information(*)\% Passive Limit",
-            r"\PhysicalDisk(_Total)\% Idle Time", r"\PhysicalDisk(_Total)\Avg. Disk sec/Transfer",
-            r"\Memory\Pages Input/sec",
-            rf"\GPU Engine(pid_{pid}_*engtype_3D)\Utilization Percentage",
-            rf"\GPU Process Memory(pid_{pid}_*)\Shared Usage", rf"\GPU Process Memory(pid_{pid}_*)\Dedicated Usage"]
+def counter_paths(pid, cores=False, extra=False):
+    """The Windows counters to log. `cores` adds each processor core, `extra` a few for a detailed diagnosis."""
+    paths = [r"\Processor Information(_Total)\% Processor Utility",
+             r"\Processor Information(_Total)\% Processor Performance", r"\Memory\Available MBytes",
+             r"\Process(Palworld-Win64-Shipping)\Working Set",
+             r"\Thermal Zone Information(*)\% Passive Limit",
+             r"\PhysicalDisk(_Total)\% Idle Time", r"\PhysicalDisk(_Total)\Avg. Disk sec/Transfer",
+             r"\Memory\Pages Input/sec",
+             rf"\GPU Engine(pid_{pid}_*engtype_3D)\Utilization Percentage",
+             rf"\GPU Process Memory(pid_{pid}_*)\Shared Usage", rf"\GPU Process Memory(pid_{pid}_*)\Dedicated Usage"]
+    if cores:
+        paths.append(r"\Processor Information(*)\% Processor Time")
+    if extra:
+        paths += [r"\PhysicalDisk(_Total)\Avg. Disk Queue Length", r"\Memory\Page Faults/sec",
+                  rf"\GPU Engine(pid_{pid}_*engtype_Copy)\Utilization Percentage"]
+    return paths
 
 
 _checked_counters = {}
 
 
-def usable_counters(pid):
-    """Counters that exist on this PC. One bad path can stop typeperf from logging the others."""
-    if pid not in _checked_counters:
-        good = {path for paths in _checked_counters.values() for path in paths}  # From earlier launches.
+def usable_counters(pid, wanted=None):
+    """Those of the `wanted` counters that exist on this PC. One bad path can stop typeperf from logging the others."""
+    wanted = counter_paths(pid) if wanted is None else wanted
+    known = _checked_counters.setdefault(pid, {})
+    good = {path for paths in _checked_counters.values() for path, works in paths.items() if works}
+    try:
+        started = [(path, subprocess.Popen(["typeperf", path, "-sc", "1"], stdout=subprocess.DEVNULL,
+                                           stderr=subprocess.DEVNULL))
+                   for path in wanted if path not in good and path not in known]  # From earlier launches.
+    except OSError:
+        started = []  # typeperf is missing; frames can still be recorded
+    for path, process in started:
         try:
-            started = [(path, subprocess.Popen(["typeperf", path, "-sc", "1"], stdout=subprocess.DEVNULL,
-                                               stderr=subprocess.DEVNULL))
-                       for path in counter_paths(pid) if path not in good]
-        except OSError:
-            started = []  # typeperf is missing; frames can still be recorded
-        for path, process in started:
-            try:
-                if process.wait(timeout=15) == 0:
-                    good.add(path)
-            except subprocess.TimeoutExpired:
-                process.kill()
-        _checked_counters[pid] = [path for path in counter_paths(pid) if path in good]
-    return _checked_counters[pid]
+            known[path] = process.wait(timeout=15) == 0
+        except subprocess.TimeoutExpired:
+            process.kill()
+            known[path] = False
+    return [path for path in wanted if path in good or known.get(path)]
 
 
 def typeperf_command(paths, output, seconds):

@@ -160,6 +160,24 @@ def _check_own_settings(session, step, number):
         plan["own_settings"] = now
 
 
+def fitted(chosen, ini):
+    """(settings to apply, [(setting, why it was left out)]) for the quality levels the game is set to now.
+
+    At the game's Low preset a few settings would make it draw more, not less. profiles.fitting knows which.
+    """
+    fitting = getattr(profiles, "fitting", None)
+    if fitting is None:
+        return chosen, []
+    use, skipped = fitting(chosen, system.game_settings(Path(ini).parent / "GameUserSettings.ini"))
+    return use, skipped
+
+
+def skipped_lines(skipped):
+    """One plain line for each setting that was left out."""
+    return [f"Left out {setting.get('id') if isinstance(setting, dict) else setting}: {reason}"
+            for setting, reason in skipped]
+
+
 def _run_step(session, step, number, launch_game, key):
     plan, ini = session.plan, Path(session.plan["ini"])
     arm, laps = step["arm"], 1 if step["warmup"] else plan["laps"]
@@ -169,7 +187,10 @@ def _run_step(session, step, number, launch_game, key):
     profiles.remove(ini)
     _check_own_settings(session, step, number)
     if not profiles.by_hand(arm):
-        profiles.apply(ini, profiles.resolve(profiles.load_config(), arm))
+        chosen, skipped = fitted(profiles.resolve(profiles.load_config(), arm), ini)
+        for line in skipped_lines(skipped):
+            ui.say(line)
+        profiles.apply(ini, chosen)
     ui.say(f"\n[{number}/{len(plan['steps'])}] {arm}{' (warm-up, not counted)' if step['warmup'] else ''}")
     if "framework" in plan["arms"]:
         input("Mod framework must be " + ("INSTALLED" if arm == "framework" else "REMOVED") + ". Then press Enter.")

@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 import stat
@@ -21,6 +22,7 @@ SECTION = "[ConsoleVariables]"
 STATE_NAME = "palkit-state.json"
 BACKUP_NAME = "Engine.ini.palkit-backup"
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "settings.json"
+USER = Path(__file__).resolve().parent.parent / "my-settings"  # What the user made: own profiles and tuning.
 
 
 class ProfileError(ValueError):
@@ -41,7 +43,8 @@ def by_hand(arm):
     return arm in ("vanilla", "framework") or arm.startswith("manual-")
 
 
-def load_config(path=CONFIG):
+def load_config(path=CONFIG, custom=True):
+    """The settings and profiles. The user's own profiles are added when `custom` is true."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -54,26 +57,190 @@ def load_config(path=CONFIG):
         if item["id"] in seen or item["cvar"].lower() in seen:
             raise ProfileError(f"duplicate setting {item['id']}")
         seen.update((item["id"], item["cvar"].lower()))
-        if isinstance(item["value"], bool) or not isinstance(item["value"], (int, float)):
+        if not _is_number(item["value"]):
             raise ProfileError(f"setting {item['id']} must have a numeric value")
-    ids = {item["id"] for item in data["settings"]}
+    by_id = {item["id"]: item for item in data["settings"]}
+    aliases = data.setdefault("aliases", {})
     for name, profile in data["profiles"].items():
-        unknown = set(profile["settings"]) - ids
+        unknown = (set(profile["settings"]) | set(profile.get("values", {}))) - set(by_id)
         if unknown:
             raise ProfileError(f"profile {name} uses unknown settings: {sorted(unknown)}")
-        if name in ids or by_hand(name):
+        for key, value in profile.get("values", {}).items():
+            _in_range(by_id[key], value)
+        if name in by_id or by_hand(name) or name in aliases:
             raise ProfileError(f"profile name {name} is reserved")
+    if not set(aliases.values()) <= set(data["profiles"]):
+        raise ProfileError("an old profile name points to a profile that does not exist")
+    if custom:
+        data["profiles"].update(custom_profiles(data))
     return data
 
 
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _in_range(item, value):
+    """The value as a number, or a ProfileError that says what is allowed."""
+    if not _is_number(value):
+        raise ProfileError(f"{item['id']} needs a number, not {value!r}")
+    low, high = item.get("min", value), item.get("max", value)
+    if not low <= value <= high:
+        raise ProfileError(f"{item['id']} must be between {low:g} and {high:g}, not {value:g}")
+    return value
+
+
 def resolve(config, name):
-    """Return the settings for a profile name or a single setting id."""
+    """Return the settings for a profile name or a single setting id, with the values that profile uses."""
     by_id = {item["id"]: item for item in config["settings"]}
+    name = config.get("aliases", {}).get(name, name)
     if name in config["profiles"]:
-        return [by_id[i] for i in config["profiles"][name]["settings"]]
+        profile = config["profiles"][name]
+        values = profile.get("values", {})
+        return [{**by_id[i], "value": values.get(i, by_id[i]["value"])} for i in profile["settings"]]
     if name in by_id:
         return [by_id[name]]
     raise ProfileError(f"unknown profile or setting: {name}")
+
+
+# ---------------------------------------------------------------- what the game's own menu already does
+
+def preset_value(item, game_settings):
+    """What the quality level chosen in the game's menu gives this setting, or None if that is not known."""
+    preset = item.get("preset")
+    if not preset or not game_settings:
+        return None
+    levels = {str(key).lower(): value for key, value in game_settings.items()}
+    try:
+        level = int(float(levels[preset["key"].lower()]))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if level < 0:
+        return None
+    return preset["values"][min(level, len(preset["values"]) - 1)]
+
+
+def fitting(settings, game_settings):
+    """Split settings into (worth writing, [(setting, why it is left out)]).
+
+    Engine.ini wins over the game's menu. So a value that is meant to save work, but is higher than what the
+    menu already chose, would make the game slower. Such a line is never written.
+    """
+    use, skipped = [], []
+    for item in settings:
+        now = preset_value(item, game_settings)
+        values = item.get("preset", {}).get("values", [0])
+        rising = values[-1] >= values[0]  # Most settings cost less when lower; a few when higher.
+        if now is None or (item["value"] < now if rising else item["value"] > now):
+            use.append(item)
+        elif _same(str(item["value"]), str(now)):
+            skipped.append((item, f"the game's own menu already sets it to {now:g}"))
+        else:
+            skipped.append((item, f"the game's own menu already goes further ({now:g}, not {item['value']:g})"))
+    return use, skipped
+
+
+# ---------------------------------------------------------------- the user's own profiles
+
+def _custom_file():
+    return USER / "profiles.json"
+
+
+def _checked_custom(name, entry, by_id):
+    if not isinstance(name, str) or not re.fullmatch(r"my-[a-z0-9-]{1,40}", name):
+        raise ProfileError("a profile's name may hold small letters, digits and -, and begins with my-")
+    if not isinstance(entry, dict) or not isinstance(entry.get("title"), str) or not isinstance(entry.get("values"), dict):
+        raise ProfileError(f"profile {name} is damaged")
+    title = " ".join(entry["title"].split())[:60]
+    if not title or not entry["values"]:
+        raise ProfileError("a profile needs a title and at least one setting")
+    unknown = sorted(set(map(str, entry["values"])) - set(by_id))
+    if unknown:
+        raise ProfileError(f"unknown settings: {', '.join(unknown[:5])}")
+    values = {key: _in_range(by_id[key], value) for key, value in entry["values"].items()}
+    return {"title": title, "values": values}
+
+
+def _read_custom():
+    path = _custom_file()
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data["format"] != 1 or not isinstance(data["profiles"], dict):
+            raise ValueError("format")
+        return data["profiles"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ProfileError(f"{path} is damaged. Rename it to go on without your own profiles") from error
+
+
+def custom_profiles(config):
+    """The user's own profiles in the form of the shipped ones. One that no longer fits is left out."""
+    by_id = {item["id"]: item for item in config["settings"]}
+    result = {}
+    try:
+        found = _read_custom()
+    except ProfileError:
+        return result  # The shipped profiles must still work; saving a new one reports the damage.
+    for name, entry in found.items():
+        try:
+            entry = _checked_custom(name, entry, by_id)
+        except ProfileError:
+            continue
+        result[name] = {"title": entry["title"], "description": "Your own profile.", "hardware": "This PC.",
+                        "limitations": "Only you know what it was made for.", "visual": "Depends on the settings chosen.",
+                        "validation": "Not measured, unless you compared it yourself.", "custom": True,
+                        "settings": list(entry["values"]), "values": entry["values"]}
+    return result
+
+
+def save_custom(title, values, name=None):
+    """Save the user's own profile. Returns its name."""
+    config = load_config(custom=False)
+    name = name or "my-" + (re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-") or "profile")
+    entry = _checked_custom(name, {"title": title, "values": values}, {i["id"]: i for i in config["settings"]})
+    found = _read_custom()
+    found[name] = entry
+    _write_custom(found)
+    return name
+
+
+def delete_custom(name):
+    found = _read_custom()
+    if name not in found:
+        raise ProfileError(f"there is no profile of your own called {name}")
+    del found[name]
+    _write_custom(found)
+
+
+def _write_custom(found):
+    USER.mkdir(exist_ok=True)
+    _replace(_custom_file(), (json.dumps({"format": 1, "profiles": found}, indent=1) + "\n").encode("utf-8"))
+
+
+def export_custom(name):
+    """A profile as text, to send to someone. Shipped profiles can be exported too."""
+    config = load_config()
+    if name not in config["profiles"]:
+        raise ProfileError(f"unknown profile: {name}")
+    values = {item["id"]: item["value"] for item in resolve(config, name)}
+    return json.dumps({"palkit-profile": 1, "title": config["profiles"][name]["title"], "values": values}, indent=1) + "\n"
+
+
+def import_custom(text):
+    """Save a profile from export_custom's text. Everything in it is checked. Returns its name."""
+    if len(text) > 100_000:
+        raise ProfileError("that is too long to be a palkit profile")
+    try:
+        data = json.loads(text)
+        if data["palkit-profile"] != 1:
+            raise ValueError("format")
+        title, values = data["title"], data["values"]
+    except (ValueError, KeyError, TypeError, RecursionError) as error:
+        raise ProfileError("that is not a palkit profile") from error
+    if not isinstance(title, str) or not isinstance(values, dict):
+        raise ProfileError("that is not a palkit profile")
+    return save_custom(title, values)
 
 
 BOMS = ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"), (b"\xef\xbb\xbf", "utf-8"), (b"", "utf-8"))

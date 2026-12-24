@@ -6,6 +6,7 @@ import errno
 import getpass
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -21,8 +22,10 @@ try:
         bundle,
         captures,
         checks,
+        crashes,
         diagnose,
         facts,
+        live,
         modules,
         profiles,
         recorder,
@@ -31,6 +34,7 @@ try:
         system,
         ui,
     )
+    from . import commands as tuning
     from . import menu as screens
 except (ImportError, SyntaxError, AttributeError) as error:
     sys.exit(f"Error: this copy of palkit is incomplete or damaged. Extract the whole package again. ({error})")
@@ -71,6 +75,8 @@ def undo(ini, cvars=None):
         print("Nothing to undo: no palkit settings are on record.")
     else:
         kept = profiles.remove(ini, cvars)
+        if cvars is None:
+            tuning.autotune.end_open()
         print("Undone." if not kept else f"Undone, except values you changed by hand: {', '.join(kept)}")
     say_leftovers(ini)
 
@@ -98,6 +104,12 @@ def cmd_apply(args):
         raise profiles.ProfileError(f"not in {args.name}: {sorted(set(args.skip) - known)}")
     chosen = [item for item in chosen if item["id"] not in args.skip]
     ini = ini_path(args)
+    chosen, skipped = session.fitted(chosen, ini)
+    for line in session.skipped_lines(skipped):
+        print(line)
+    if skipped and not chosen:
+        print("Nothing was changed: the game is already set this low.")
+        return
     profiles.apply(ini, chosen)
     print(f"Applied {len(chosen)} setting(s) to {ini}. Undo with: palkit remove")
 
@@ -176,7 +188,7 @@ def cmd_session(args):
                 raise session.SessionError("--quick records only the game as it is. Leave out --arms")
             args.arms, args.runs, args.laps = "vanilla", 1, 1
         if not args.arms:
-            raise session.SessionError("--arms is needed, for example --arms vanilla,low-end")
+            raise session.SessionError("--arms is needed, for example --arms vanilla,balanced")
         current = session.Session.create(args.scenario, args.arms.split(","), args.runs, args.seconds, args.laps,
                                          args.seed, ini, warmup=not args.quick)
     session.run(current, not args.no_launch, args.key, not args.no_backup)
@@ -191,6 +203,12 @@ def cmd_check(args):
 
 
 def cmd_bundle(args):
+    if args.list:
+        found = bundle.manifest()
+        for f in found["files"]:
+            print(f"{f['name']}  {f['kb']} KB  {f['what']}")
+        print("\n".join(["", *found["never"], "Nothing was written."]))
+        return
     print(f"Saved {bundle.create(args.output)}\nIt has no saves. Your account and PC name, Steam ids, mail and network addresses "
           "and names in folder paths were removed. Look inside before posting it.")
 
@@ -242,6 +260,9 @@ def cmd_uninstall(args):
         print("Removed palkit's mod files from the game." if not kept else
               f"Removed palkit's mod files. These stayed in {where['folder']}, because palkit did not write them "
               f"or they changed since: {', '.join(kept)}")
+    game = where["game"] if where and "game" in where else facts.game_dir()
+    for record in facts.set_aside_list(Path(game)) if game else []:
+        print(f"Still set aside: {record['title']}. To put it back: palkit put-back {record['record']}")
     recorder.MANGOHUD_CONF.unlink(missing_ok=True)
     if not system.IS_WINDOWS:
         print("In Steam, clear Palworld's launch options.")
@@ -320,13 +341,37 @@ def cmd_modules(args):
           "To undo everything: palkit restore")
 
 
+def diagnose_words(args):
+    """The diagnose command as typed, for starting it again in an administrator window."""
+    words = ["diagnose", "--mode", args.mode, "--key", args.key]
+    if args.minutes:
+        words += ["--minutes", str(args.minutes)]
+    if args.collect is not None:
+        words += ["--collect", args.collect]
+    if args.ticket:
+        words += ["--ticket", args.ticket]
+    if args.watch:
+        words += ["--watch", args.watch] + (["--fps", str(args.fps)] if args.fps is not None else [])
+    words += [flag for flag, on in (("--no-launch", args.no_launch), ("--no-open", args.no_open)) if on]
+    return words
+
+
 def cmd_diagnose(args):
+    collectors = None if args.collect is None else [w for w in args.collect.split(",") if w]
+    mode = "custom" if args.mode == "custom" else args.mode
+    diagnose.plan(mode, args.minutes, collectors)  # Say what is wrong with the choice before asking for anything.
+    if args.ticket and not re.fullmatch(r"[A-Za-z0-9-]{1,64}", args.ticket):
+        raise diagnose.DiagnoseError("a ticket is letters, digits and '-'")
+    watcher = live.observer(args.watch, args.fps) if args.watch else None
+    if watcher and watcher.note:
+        print(f"{watcher.note} palkit recommends instead.")
     if not checks.may_capture():
         print("Recording frames needs administrator rights. Windows asks now; the diagnosis goes on in the new window.")
-        if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd", "diagnose"):
+        if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd", subprocess.list2cmdline(diagnose_words(args))):
             sys.exit(0)
     with system.only_one():  # Not around the lines above: the new window needs the lock.
-        diagnose.run(args.minutes, not args.no_launch, args.key, not args.no_open)
+        diagnose.run(args.minutes, not args.no_launch, args.key, not args.no_open, mode=mode, collectors=collectors,
+                     ticket=args.ticket, observer=watcher)
 
 
 def results_folder(name):
@@ -338,7 +383,7 @@ def cmd_analyze(args):
     folder = results_folder(args.folder) if args.folder else next(iter(analysis.recordings()), None)
     if folder is None:
         raise captures.CaptureError("there is no diagnosis yet. Run: palkit diagnose")
-    result = analysis.write(folder)
+    result = analysis.write(folder, args.stutter_ms)
     print(analysis.summary_text(result))
     print(f"\nSaved {analysis.locate(folder) / 'report.html'}")
 
@@ -370,6 +415,7 @@ def cmd_troubleshoot(args):
         print(f"\nMod loader: {inventory['loader']}")
         for item in inventory["loader_files"]:
             print(f"  {item['name']}  changed {item['changed']}  version {item['version'] or 'unknown'}")
+        print("\nHow far each one gets:\n" + facts.states_text(facts.states(game)))
         others = facts.other_mods(inventory)
         print(f"Other mods: {', '.join(others) if others else 'none found'}")
         log = inventory["ue4ss_log"]
@@ -382,13 +428,7 @@ def cmd_troubleshoot(args):
                   "Moving it back undoes this.")
     else:
         print("\nPalworld was not found, so its mods were not looked at.")
-    crashes = facts.crashes(system.config_dir())
-    if crashes["total"]:
-        print(f"\nCrash reports: {crashes['total']}. Newest days: " +
-              ", ".join(f"{day} ({count})" for day, count in sorted(crashes["by_day"].items())[-5:]))
-        print("Kinds: " + ", ".join(f"{kind} {count}" for kind, count in crashes["by_kind"].items()))
-    else:
-        print("\nCrash reports: none found.")
+    print("\nCrashes and unexpected stops\n" + crashes.to_text(crashes.analyse(game=game)))
     ini = ini_path(args) if args.ini or system.config_dir() else None
     print(f"\nSettings palkit applied: {len(profiles.status(ini)) if ini else 'unknown'}")
     for name in session.unfinished():
@@ -399,7 +439,80 @@ def cmd_troubleshoot(args):
           "Steam's 'Verify integrity of game files' repairs game files.")
 
 
+def game_folder(args):
+    game = Path(args.game) if args.game else facts.game_dir()
+    if game is None or not game.is_dir():
+        raise ValueError("Palworld was not found. Give its folder with --game")
+    return game
+
+
+def cmd_mods(args):
+    print(facts.states_text(facts.states(game_folder(args))))
+
+
+def cmd_set_aside(args):
+    game = game_folder(args)
+    offered = facts.can_set_aside(game)
+    if not args.name:
+        for item in offered:
+            print(f"  {item['id']}\n    {item['title']}: {item['what']}\n    Files: {', '.join(item['paths'])}")
+        print("Name one: palkit set-aside NAME. Nothing is deleted; palkit put-back undoes it." if offered else
+              "There is no third-party loader or mod that could be set aside.")
+        for record in facts.set_aside_list(game):
+            print(f"Set aside now: {record['title']} (palkit put-back {record['record']})")
+        return
+    chosen = next((item for item in offered if item["id"] == args.name), None)
+    if chosen is None:
+        raise ValueError(f"there is nothing called '{args.name}'. Run: palkit set-aside")
+    if not args.yes:
+        print(f"{chosen['title']}: these would be moved to the folder '{facts.ASIDE}' inside the game:\n  " +
+              "\n  ".join(chosen["paths"]))
+        if not (sys.stdin and sys.stdin.isatty()) or input("Type yes to move them: ").strip().lower() != "yes":
+            raise ValueError("not confirmed, so nothing was moved")
+    record = facts.set_aside(game, args.name)
+    print(f"Moved {len(record['moved'])} item(s). Nothing was deleted. To undo: palkit put-back {record['record']}")
+
+
+def cmd_put_back(args):
+    game = game_folder(args)
+    waiting = facts.set_aside_list(game)
+    names = [args.record] if args.record else [record["record"] for record in waiting]
+    if not names:
+        print("Nothing is set aside.")
+    for name in names:
+        left = facts.put_back(game, name)
+        print(f"Put back: {name}." if not left else f"Not everything of {name} went back:\n  " + "\n  ".join(left))
+
+
+def cmd_problem(args):
+    game = Path(args.game) if args.game else facts.game_dir()
+    print("Infinite ammo and not being able to jump: this collects evidence and says which test to do next.\n"
+          "It changes nothing. The cause is not known yet.\n")
+    evidence = checks.collect_problem(game, system.config_dir())
+    answers = dict(pair.partition("=")[::2] for pair in args.answer)
+    interactive = not args.answer and sys.stdin and sys.stdin.isatty()
+    for name, title, steps, choices in checks.TESTS if interactive else ():
+        keys = [key for key in choices if key]
+        print(f"\n{title}\n  {steps}")
+        for number, key in enumerate(keys, 1):
+            print(f"  {number}. {choices[key]}")
+        choice = input("Number, or Enter if you have not tried this: ").strip()
+        if choice.isdecimal() and 0 < int(choice) <= len(keys):
+            answers[name] = keys[int(choice) - 1]
+    folder = checks.save_problem(answers, evidence, recorder.RESULTS)
+    print("\n" + (folder / "evidence.md").read_text(encoding="utf-8", errors="replace"))
+    target = bundle.create(recorder.ROOT / f"palkit-bundle-{folder.name}.zip", only=folder)
+    print(f"Saved {folder}\nTo send it to someone, send this one file: {target}")
+
+
+def cmd_crashes(args):
+    print(crashes.to_text(crashes.analyse(game=Path(args.game) if args.game else None)))
+
+
 def admin_ready():
+    watcher = live.observer(args.watch, args.fps) if args.watch else None
+    if watcher and watcher.note:
+        print(f"{watcher.note} palkit recommends instead.")
     if not checks.may_capture():
         print("Recording frames needs administrator rights. Windows will ask, then choose this again in the new window.")
         if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd"):
@@ -480,7 +593,7 @@ def build_parser():
             command.add_argument("name", nargs="?")
     guided = add("session", cmd_session, "guided benchmark of several arms")
     guided.add_argument("scenario", help="any name, for example travel")
-    guided.add_argument("--arms", help="comma-separated, e.g. vanilla,low-end")
+    guided.add_argument("--arms", help="comma-separated, e.g. vanilla,balanced")
     guided.add_argument("--quick", action="store_true", help="one launch, one recording: shows what to test first")
     guided.add_argument("--runs", type=positive, default=5, help="game launches per arm (default 5)")
     guided.add_argument("--laps", type=positive, default=2, help="recordings per launch (default 2)")
@@ -496,6 +609,7 @@ def build_parser():
     add("check", cmd_check, "look for anything that would spoil a benchmark")
     packed = add("bundle", cmd_bundle, "pack results into one zip that is safe to send")
     packed.add_argument("--output")
+    packed.add_argument("--list", action="store_true", help="only show what would be in it")
     for name, function, text in (("uninstall", cmd_uninstall, "undo everything outside this folder"),
                                  ("restore", cmd_restore, "undo palkit's settings and turn its modules off")):
         command = add(name, function, text)
@@ -508,12 +622,37 @@ def build_parser():
     mods.add_argument("--yes", action="store_true", help="accept that a module is experimental")
     mods.add_argument("--game")
     one = add("diagnose", cmd_diagnose, "record while you play and say what slows the game")
-    one.add_argument("--minutes", type=positive, default=diagnose.MINUTES, help="stop after this much play (default 10)")
+    one.add_argument("--mode", default="standard", choices=[*diagnose.MODES, "custom"],
+                     help="quick (4 min), standard (10 min, default), detailed (20 min) or custom")
+    one.add_argument("--minutes", type=positive, help="stop after this much play, instead of the mode's length")
+    one.add_argument("--collect", metavar="LIST", help="what to record besides frames, comma-separated: " +
+                     ", ".join(diagnose.COLLECTORS))
+    one.add_argument("--watch", choices=("observe", "recommend", "adapt"),
+                     help="watch the limit while you play. adapt changes settings only where that was tested")
+    one.add_argument("--fps", type=float, help="for --watch: the frame rate to aim for (default: your last goal)")
+    one.add_argument("--ticket", default="", help=argparse.SUPPRESS)
     one.add_argument("--no-launch", action="store_true", help="start the game yourself")
     one.add_argument("--no-open", action="store_true", help="do not open the report afterwards")
     one.add_argument("--key", default="F9", help="stop key on Windows (default F9)")
-    add("analyze", cmd_analyze, "read a recording again").add_argument("folder", nargs="?")
+    again = add("analyze", cmd_analyze, "read a recording again")
+    again.add_argument("folder", nargs="?")
+    again.add_argument("--stutter-ms", type=positive, help="count a frame this long as a hitch (default: from the "
+                       "usual frame, at least 50)")
     add("results", cmd_results, "list earlier diagnoses, or open one").add_argument("--open", metavar="NAME")
+    add("crashes", cmd_crashes, "read crash reports and logs, group repeats and say what to try").add_argument(
+        "--game", help="Palworld's folder, if it is not found automatically")
+    add("mods", cmd_mods, "show every mod loader and mod, and how far each gets").add_argument("--game")
+    aside = add("set-aside", cmd_set_aside, "move a mod loader or mod out of the way, without deleting it")
+    aside.add_argument("name", nargs="?")
+    aside.add_argument("--yes", action="store_true", help="do not ask before moving")
+    aside.add_argument("--game")
+    back = add("put-back", cmd_put_back, "undo set-aside")
+    back.add_argument("record", nargs="?", help="what to put back (everything without it)")
+    back.add_argument("--game")
+    problem = add("problem", cmd_problem, "collect evidence on infinite ammo and not being able to jump")
+    problem.add_argument("--answer", action="append", default=[], metavar="TEST=CHOICE",
+                         help="a test you did, instead of being asked")
+    problem.add_argument("--game")
     add("troubleshoot", cmd_troubleshoot, "show mods, crashes and what to try").add_argument("--ini")
     saves = add("backup-saves", cmd_backup, "copy your saves and verify the copy")
     saves.add_argument("--to", help="folder for the copies")
@@ -536,6 +675,7 @@ def build_parser():
     ammo_check = add("ammo-check", cmd_ammo_check, "judge the .zip made by Test-PalAmmo, or a COPY of a world folder")
     ammo_check.add_argument("path")
     ammo_check.add_argument("--shots", type=positive, default=10)
+    tuning.add_to(add)
     server = add("server", cmd_server, "sample a dedicated server through its REST API")
     server.add_argument("--url", default="http://127.0.0.1:8212")
     server.add_argument("--seconds", type=positive, default=60)
@@ -548,7 +688,9 @@ def main(argv=None):
     try:
         if args.command is None:
             return menu()
-        changes_settings = args.function in (cmd_apply, cmd_remove, cmd_restore, cmd_uninstall, cmd_modules, cmd_session)
+        changes_settings = args.function in (cmd_apply, cmd_remove, cmd_restore, cmd_uninstall, cmd_modules, cmd_session,
+                                             tuning.cmd_tune, tuning.cmd_saves,
+                                             cmd_set_aside, cmd_put_back)
         with system.only_one() if changes_settings else contextlib.nullcontext():
             args.function(args)
     except (KeyboardInterrupt, EOFError):

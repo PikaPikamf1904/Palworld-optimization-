@@ -33,11 +33,11 @@ On Linux, use `./palkit.sh` in place of `.\palkit`.
 .\palkit restore              undo palkit's settings and turn its modules off
 .\palkit check                look for anything that would spoil a benchmark
 .\palkit list                 show profiles and what each setting costs visually
-.\palkit apply low-end        apply a profile (close Palworld first)
-.\palkit apply low-end --skip foliage-density
+.\palkit apply potato         apply a profile (close Palworld first)
+.\palkit apply potato --skip foliage-density
 .\palkit status               show what is applied
 .\palkit remove               undo everything
-.\palkit session travel --arms vanilla,low-end
+.\palkit session travel --arms vanilla,potato
 .\palkit backup-saves         copy your saves and verify the copy
 .\palkit bundle               pack results into one .zip without private details
 ```

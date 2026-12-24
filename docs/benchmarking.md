@@ -42,7 +42,7 @@ An arm can be `vanilla`, `framework`, a profile, or a single setting from `.\pal
 | A. How does the unmodified game run? | `vanilla` |
 | B. What does UE4SS cost by itself? | `vanilla,framework` (you add and remove UE4SS when told) |
 | C. What does one setting do? | `vanilla,stream-actor-budget` |
-| D. What does the whole profile do? | `vanilla,low-end` |
+| D. What does the whole profile do? | `vanilla,potato` |
 | E. What does something I switch by hand do? | `vanilla,manual-fsr`, `vanilla,manual-dx12` or any other name after `manual-` |
 
 For E the kit tells you before each launch which way to set it. Useful examples: FSR or resolution in the graphics menu, or DirectX 12 (put `-dx12` in Steam > Palworld > Properties > Launch options).
@@ -76,7 +76,7 @@ Chance to detect a real 5% slowdown with 5 launches per arm (300 simulated compa
 
 Quiet: 1% variation between launches and between laps. Noisy: 2%. A launch costs about 2.5 minutes before recording starts, so shorter recordings save little and hide stutter differences. Fewer than 4 launches can never give a verdict. False alarms stayed at 1% to 7%, against a target of 5%.
 
-**4 or 5 launches?** With `--runs 4` two arms take 9 launches, about 45 minutes. That is enough when you expect a big change, such as `low-end`. Simulated chance to detect a real change (6,000 comparisons each):
+**4 or 5 launches?** With `--runs 4` two arms take 9 launches, about 45 minutes. That is enough when you expect a big change, such as `potato` on a PC at High. Simulated chance to detect a real change (6,000 comparisons each):
 
 | Change, compared with the usual difference between two launches | 4 launches | 5 launches |
 |---|---|---|

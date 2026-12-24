@@ -83,6 +83,36 @@
         "load-levels": {"type": "number", "default": 20, "min": 5, "max": 1000, "help": "How many new map areas within 5 s count as many."},
         "when": {"type": "choice", "default": "players", "choices": ["players", "always"], "help": "players: only while somebody is there. always: also in an empty world (for testing)."}
       }
+    },
+    {
+      "id": "live-settings",
+      "title": "Picture settings while playing",
+      "description": "Lets palkit's tuner change picture settings in the running game, one at a time, and puts them back.",
+      "kind": "optimization",
+      "sides": ["client", "listen", "server"],
+      "experimental": true,
+      "risk": "After a change the game's own menu cannot change that setting again until the game is restarted.",
+      "evidence": "Untested in the game.",
+      "options": {
+        "bloom": {"type": "number", "default": null, "min": 0, "max": 5, "help": "Glow of bright lights. Lost: Lights and bright skies lose their glow."},
+        "capsule-shadows": {"type": "number", "default": null, "min": 0, "max": 1, "help": "Soft character shadows. Lost: Characters and Pals lose soft indirect shadows."},
+        "character-detail": {"type": "number", "default": null, "min": 0, "max": 1, "help": "Character detail. Lost: Pals and people look slightly less detailed."},
+        "depth-of-field": {"type": "number", "default": null, "min": 0, "max": 4, "help": "Background blur. Lost: No background blur."},
+        "distance-field-ao": {"type": "number", "default": null, "min": 0, "max": 1, "help": "Large-scale shading. Lost: Areas under cliffs and trees look brighter and flatter."},
+        "foliage-density": {"type": "number", "default": null, "min": 0, "max": 1, "help": "Small plants. Lost: Sparser grass and small plants."},
+        "grass-density": {"type": "number", "default": null, "min": 0, "max": 1, "help": "Grass. Lost: Thinner grass."},
+        "lens-flare": {"type": "number", "default": null, "min": 0, "max": 3, "help": "Lens flares. Lost: No lens flares."},
+        "light-shafts": {"type": "number", "default": null, "min": 0, "max": 1, "help": "Sun rays. Lost: No sun rays between trees."},
+        "motion-blur": {"type": "number", "default": null, "min": 0, "max": 4, "help": "Motion blur. Lost: No motion blur."},
+        "refraction": {"type": "number", "default": null, "min": 0, "max": 3, "help": "Refraction in water and glass. Lost: Water, glass and heat effects do not distort what is behind them."},
+        "screen-reflections": {"type": "number", "default": null, "min": 0, "max": 4, "help": "Screen reflections. Lost: Water and shiny surfaces reflect less."},
+        "shadow-cascades": {"type": "number", "default": null, "min": 1, "max": 4, "help": "Sun shadow layers. Lost: Sun shadows are blurrier and end closer to you."},
+        "shadow-distance": {"type": "number", "default": null, "min": 0.4, "max": 1, "help": "Shadow distance. Lost: Shadows fade out closer to the camera."},
+        "shadow-resolution": {"type": "number", "default": null, "min": 256, "max": 4096, "help": "Shadow sharpness. Lost: Shadow edges look blocky and soft."},
+        "texture-filtering": {"type": "number", "default": null, "min": 0, "max": 16, "help": "Texture sharpness at an angle. Lost: Ground textures blur sooner at shallow angles."},
+        "translucent-lighting": {"type": "number", "default": null, "min": 24, "max": 64, "help": "Lighting of smoke and effects. Lost: Smoke and spell effects are lit less precisely."},
+        "volumetric-fog": {"type": "number", "default": null, "min": 0, "max": 1, "help": "Volumetric fog. Lost: Fog loses light shafts and depth; haze looks flatter."}
+      }
     }
   ]
 }
