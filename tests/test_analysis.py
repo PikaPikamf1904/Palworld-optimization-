@@ -230,6 +230,197 @@ class OtherFindings(Temp):
             self.assertIn("148882944", (folder / name).read_text(encoding="utf-8"), name)
 
 
+LOW = {f"sg.{name}Quality": "0" for name in ("ViewDistance", "Shadow", "Texture", "Effects", "Foliage")}
+
+
+def settings(**values):
+    return {"system": {"game_settings": {key.replace("_", "."): value for key, value in values.items()}}}
+
+
+class Misleading(Temp):
+    """Recordings that could easily be read wrongly."""
+
+    def limit(self, parts, **named):
+        result = self.run_on(parts, **named)
+        return result["limit"], self.found(result)
+
+    def test_a_saturated_chip_is_never_a_frame_limit_whatever_is_set(self):
+        for ms in (33.3, 25.0, 16.7):
+            for gpu in (0.9, 0.99):
+                with self.subTest(ms=ms, gpu=gpu):
+                    facts = {"system": {"game_settings": {"bUseVSync": "True", "FrameRateLimit": f"{1000 / ms:.0f}"}}}
+                    limit, found = self.limit([Part(60, ms=ms, gpu=gpu, jitter=0.01)], facts=facts)
+                    self.assertEqual(limit, "graphics")
+                    self.assertFalse({"frame-limit", "v-sync"} & set(found), found)
+
+    def test_vsync_alone_is_named_as_vsync(self):
+        facts = {"system": {"game_settings": {"bUseVSync": "True", "FrameRateLimit": "0"}}}
+        self.assertEqual(self.limit([Part(60, ms=16.7, gpu=0.4, jitter=0.01)], facts=facts),
+                         ("frame-limit", {"v-sync": "high"}))
+
+    def test_a_cap_on_an_idle_pc_comes_before_full_memory(self):
+        limit, found = self.limit([Part(60, ms=33.3, gpu=0.2, free=0.8, jitter=0.01)],
+                                  facts=settings(FrameRateLimit="30"))
+        self.assertEqual(limit, "frame-limit")
+        self.assertIn("memory", found)
+
+    def test_one_full_core_with_the_processor_mostly_idle(self):
+        core = {"cpu_core_max_pct": 98, "cpu_pct": 25}
+        limit, found = self.limit([Part(60, ms=25, gpu=0.7, extra=core)])
+        self.assertEqual((limit, found), ("processor", {"processor": "medium"}))
+        limit, found = self.limit([Part(60, ms=25, gpu=0.8, extra=core)])
+        self.assertEqual(limit, "processor")
+        result = self.run_on([Part(60, ms=25, gpu=0.8, extra=core)])
+        self.assertIn("One processor core", " ".join(result["findings"][0]["evidence"]))
+        # A full core does not outweigh a saturated graphics chip.
+        self.assertEqual(self.limit([Part(60, ms=25, gpu=0.97, extra=core)])[0], "graphics")
+
+    def test_no_graphics_data_names_no_limit(self):
+        self.assertEqual(self.limit([Part(60, ms=25, gpu=None)]), ("unknown", {"not-enough-evidence": "low"}))
+        limit, found = self.limit([Part(60, ms=33.3, gpu=None, jitter=0.01)])
+        self.assertEqual(limit, "unknown")  # An even 30 FPS alone could be a busy chip.
+        limit, found = self.limit([Part(60, ms=33.3, gpu=None, jitter=0.01)], facts=settings(FrameRateLimit="30"))
+        self.assertEqual((limit, found), ("frame-limit", {"frame-limit": "medium"}))
+        missing = [m["what"] for m in self.run_on([Part(60, ms=25, gpu=None)])["missing"]]
+        self.assertIn("Graphics chip times", missing)
+
+    def test_frames_jumping_between_60_and_30_with_vsync(self):
+        parts = [Part(5, ms=16.7, gpu=0.6, jitter=0.01), Part(5, ms=33.3, gpu=0.6, jitter=0.01)] * 4
+        limit, found = self.limit(parts, facts=settings(bUseVSync="True"))
+        self.assertEqual((limit, found.get("v-sync")), ("frame-limit", "medium"))
+
+    def test_a_limit_that_changes_from_place_to_place_is_mixed(self):
+        parts = [Part(20, ms=40, gpu=0.97), Part(20, ms=25, gpu=0.4)] * 2
+        limit, found = self.limit(parts)
+        self.assertEqual((limit, found), ("mixed", {"mixed": "medium"}))
+
+    def test_memory_that_dips_for_a_moment_is_only_low(self):
+        parts = [Part(40, gpu=0.95, free=4), Part(2, gpu=0.95, free=0.8), Part(40, gpu=0.95, free=4)]
+        _, found = self.limit(parts)
+        self.assertEqual((found["memory"], found["graphics"]), ("low", "high"))
+
+    def test_loading_most_of_the_time(self):
+        parts = [Part(10, gpu=0.6), Part(30, ms=120, gpu=0.4, memory=0.2), Part(5, gpu=0.6)]
+        self.assertEqual(self.limit(parts)[0], "loading")
+
+    def test_title_screen_and_very_short_recordings_name_nothing(self):
+        self.assertEqual(self.limit([Part(90, ms=33.3, gpu=0.3, moving=False)])[0], "not-gameplay")
+        self.assertEqual(self.limit([Part(5, gpu=0.99)])[0], "not-gameplay")
+
+    def test_counters_that_stop_half_way_are_said(self):
+        folder = record(self.dir / "half", [Part(100, gpu=0.95)])
+        header = '"(PDH-CSV 4.0)","\\Processor Information(_Total)\\% Processor Utility","\\PhysicalDisk(_Total)\\% Idle Time"'
+        (folder / "counters.csv").write_text("\n".join([header] + ['"t","50","90"'] * 40) + "\n", encoding="utf-8")
+        result = analysis.diagnose(analysis.load(folder))
+        missing = {m["what"]: m["means"] for m in result["missing"]}
+        self.assertIn("Processor use for part of the time", missing)
+        self.assertIn("Heat limits", missing)
+        self.assertEqual(result["limit"], "graphics")
+
+    def test_no_heat_data_and_no_settings_are_said(self):
+        missing = [m["what"] for m in self.run_on([Part(60, gpu=0.9)])["missing"]]
+        self.assertIn("Heat limits", missing)
+        self.assertIn("The game's own settings", missing)
+
+    def test_at_low_quality_the_advice_is_fsr_or_resolution_never_a_profile(self):
+        def action(**values):
+            facts = {"system": {"game_settings": {**values}}}
+            return self.run_on([Part(60, ms=40, gpu=0.97)], facts=facts)["findings"][0]["action"]
+
+        low = action(**LOW, FSRMode="Off", ResolutionSizeX="1920", ResolutionSizeY="1200")
+        self.assertIn("already at Low", low)
+        self.assertIn("turn on FSR", low)
+        self.assertNotIn("apply a profile", low)
+        self.assertIn("FSR is already on", action(**LOW, FSRMode="Quality"))
+        # The game's own Low preset leaves one group at 1, and it writes a DLSS mode on PCs that cannot use it.
+        other = {f"sg.{n}Quality": "0" for n in ("AntiAliasing", "PostProcess", "Reflection", "GlobalIllumination")}
+        preset = action(**LOW, **other, **{"sg.ShadingQuality": "1"}, FSRMode="Off", DLSSMode="Performance")
+        self.assertIn("already at Low", preset)
+        self.assertIn("turn on FSR", preset)
+        high = action(**{**LOW, "sg.ShadowQuality": "3"})
+        self.assertIn("lower the quality preset", high)
+        self.assertNotIn("already at Low", action())
+
+    def test_every_finding_says_what_its_next_step_costs_and_its_rule(self):
+        result = self.run_on([Part(60, gpu=0.97, free=0.8)], facts={"system": {"background": [["obs64", 20]]}})
+        for finding in result["findings"]:
+            self.assertTrue(finding["cost"] and finding["rule"] and finding["alternatives"], finding["id"])
+            self.assertNotRegex(" ".join([finding["rule"], *finding["evidence"]]), r"\d+ ?% confiden")
+
+
+class Stutter(Temp):
+    def test_single_hitches_are_counted_and_the_worst_listed(self):
+        parts = [Part(20), Part(1, extra={"hitch_ms": 120}), Part(20), Part(1, extra={"hitch_ms": 600}), Part(20)]
+        result = self.run_on(parts)
+        self.assertEqual(result["stutter"]["count"], 2)
+        self.assertEqual([m["ms"] >= 500 for m in result["worst"]], [True, False])
+        self.assertEqual(result["stutter"]["kinds"], {"alone": 2})
+        self.assertIsNone(result["stutter"]["period_s"])
+
+    def test_the_threshold_can_be_set(self):
+        parts = [Part(20), Part(1, extra={"hitch_ms": 120}), Part(20)]
+        folder = record(self.dir / "t", parts)
+        self.assertEqual(analysis.diagnose(analysis.load(folder), stutter_ms=200)["stutter"]["count"], 0)
+        self.assertEqual(analysis.diagnose(analysis.load(folder), stutter_ms=100)["stutter"]["threshold_ms"], 100)
+
+    def test_hitches_on_a_timer_get_their_period(self):
+        parts = [Part(29, gpu=0.8), Part(1, gpu=0.8, extra={"hitch_ms": 150})] * 7 + [Part(10, gpu=0.8)]
+        result = self.run_on(parts)
+        self.assertAlmostEqual(result["stutter"]["period_s"], 30, delta=1)
+        self.assertIn("every 30 s", " ".join(result["stutter_text"]))
+        self.assertIn("not known", " ".join(result["stutter_text"]))
+
+    def test_hitches_while_the_game_loads_are_streaming_and_no_cause_is_claimed(self):
+        parts = []
+        for _ in range(7):
+            parts += [Part(8, gpu=0.8), Part(1, gpu=0.8, memory=0.07, extra={"hitch_ms": 120})]
+        result = self.run_on(parts + [Part(10, gpu=0.8)])
+        self.assertEqual(self.found(result).get("streaming"), "medium")
+        finding = next(f for f in result["findings"] if f["id"] == "streaming")
+        self.assertIn("does not show", " ".join(finding["evidence"]))
+
+    def test_uneven_pacing_is_said(self):
+        parts = []
+        frames = record(self.dir / "p", [Part(40, gpu=0.8)])
+        lines = [HEADER]
+        at = 0.0
+        for n in range(2000):
+            ms = 12.0 if n % 2 else 30.0
+            lines.append(f"g.exe,10,0x1,{at:.3f},{ms},{ms * .8}")
+            at += ms
+        (frames / "frames.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        result = analysis.diagnose(analysis.load(frames))
+        self.assertGreater(result["stutter"]["pacing"], 0.25)
+        self.assertIn("bad pacing", " ".join(result["stutter_text"]))
+
+    def test_mod_actions_are_lined_up_with_the_clock_offset_and_chance(self):
+        parts = []
+        for _ in range(4):
+            parts += [Part(20, gpu=0.8), Part(1, gpu=0.8, extra={"hitch_ms": 300})]
+        events = [{"t": 1000 + at, "ev": "action", "mod": "gc-pacing", "what": "gc"} for at in (20, 41, 62, 83)]
+        events.append({"t": 1010, "ev": "module", "mod": "stream-pacing", "state": "off"})
+        result = self.run_on(parts, events=events, status={"capture_epoch": 1000})
+        stutter = result["stutter"]
+        self.assertEqual(stutter["near_mod"], {"gc-pacing": 4})
+        self.assertLess(stutter["by_chance"]["gc-pacing"], 1.5)
+        text = " ".join(result["stutter_text"])
+        self.assertIn("Being close in time does not show a cause", text)
+        self.assertIn({"t": 10, "module": "stream-pacing", "what": "switched off"}, result["events"])
+        self.assertIn("runtime mod: gc-pacing gc", result["worst"][0]["nearby"])
+
+    def test_frequent_mod_actions_are_not_blamed(self):
+        parts = []
+        for _ in range(3):
+            parts += [Part(20, gpu=0.8), Part(1, gpu=0.8, extra={"hitch_ms": 300})]
+        events = [{"t": 1000 + at, "ev": "action", "mod": "chatty", "what": "x"} for at in range(0, 70, 2)]
+        result = self.run_on(parts, events=events, status={"capture_epoch": 1000})
+        self.assertNotIn("chatty", " ".join(result["stutter_text"]))
+
+    def test_a_menu_has_no_hitches(self):
+        result = self.run_on([Part(30, moving=False, gpu=0.2, extra={"hitch_ms": 900})])
+        self.assertEqual(result["stutter"]["count"], 0)
+
+
 class Runtime(Temp):
     def test_module_events_are_lined_up_with_freezes(self):
         parts = []
