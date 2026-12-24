@@ -442,7 +442,7 @@
       seen = text;
       var focused = document.activeElement && box.contains(document.activeElement) && document.activeElement.getAttribute("data-key");
       box.textContent = "";
-      add(box, [progressCard(s), s.live ? liveCard(s.live) : null]);
+      add(box, [progressCard(s), s.live ? liveCard(s.live, s.running) : null]);
       if (focused) {
         var again = box.querySelector("[data-key='" + focused + "']");
         if (again) { again.focus(); }
@@ -490,14 +490,18 @@
     return card("Diagnosis", parts);
   }
 
-  function liveCard(live) {
-    var now = live.now || {};
+  function liveCard(live, running) {
+    var now = live.now || {}, sum = live.summary || {};
     var fields = [["FPS right now", now.fps], ["95th percentile, ms", now.p95_ms], ["Graphics chip busy, %", now.gpu_busy_pct],
       ["Limit", LIMITS[now.limit] || now.limit], ["Memory", now.memory]].filter(function (r) { return r[1] !== null && r[1] !== undefined; });
     return card("Watching", live.note ? p(live.note, "notice") : null,
-      fields.length ? table(["What", "Now"], fields) : soft("No numbers yet."), now.why ? soft(now.why) : null,
-      live.summary && live.summary.next_start && live.summary.next_start.length
-        ? [p("Would help from the next start on:"), list(live.summary.next_start.map(function (s) { return s.title + ": " + s.why; }))] : null);
+      fields.length ? table(["What", "Now"], fields) : running ? soft("No numbers yet.")
+        : p(!sum.play_s ? "There was too little steady play to judge."
+          : live.target_fps ? "The game missed the goal of " + live.target_fps + " FPS in " + sum.over_budget_pct + "% of the play that was watched."
+            : "Watched for " + Math.round(sum.play_s) + " s of play."),
+      now.why ? soft(now.why) : null,
+      sum.next_start && sum.next_start.length
+        ? [p("Would help from the next start on:"), list(sum.next_start.map(function (s) { return s.title + ": " + s.why; }))] : null);
   }
 
   // ------------------------------------------------ modules
