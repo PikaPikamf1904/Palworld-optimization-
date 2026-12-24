@@ -22,6 +22,7 @@ try:
         bundle,
         captures,
         checks,
+        crashes,
         diagnose,
         facts,
         modules,
@@ -408,13 +409,7 @@ def cmd_troubleshoot(args):
                   "Moving it back undoes this.")
     else:
         print("\nPalworld was not found, so its mods were not looked at.")
-    crashes = facts.crashes(system.config_dir())
-    if crashes["total"]:
-        print(f"\nCrash reports: {crashes['total']}. Newest days: " +
-              ", ".join(f"{day} ({count})" for day, count in sorted(crashes["by_day"].items())[-5:]))
-        print("Kinds: " + ", ".join(f"{kind} {count}" for kind, count in crashes["by_kind"].items()))
-    else:
-        print("\nCrash reports: none found.")
+    print("\nCrashes and unexpected stops\n" + crashes.to_text(crashes.analyse(game=game)))
     ini = ini_path(args) if args.ini or system.config_dir() else None
     print(f"\nSettings palkit applied: {len(profiles.status(ini)) if ini else 'unknown'}")
     for name in session.unfinished():
@@ -423,6 +418,10 @@ def cmd_troubleshoot(args):
         print(f"Diagnosis {folder.name}: {text}")
     print("\nIf something is wrong after using palkit: palkit restore undoes its settings and turns its modules off. "
           "Steam's 'Verify integrity of game files' repairs game files.")
+
+
+def cmd_crashes(args):
+    print(crashes.to_text(crashes.analyse(game=Path(args.game) if args.game else None)))
 
 
 def admin_ready():
@@ -545,6 +544,8 @@ def build_parser():
     one.add_argument("--key", default="F9", help="stop key on Windows (default F9)")
     add("analyze", cmd_analyze, "read a recording again").add_argument("folder", nargs="?")
     add("results", cmd_results, "list earlier diagnoses, or open one").add_argument("--open", metavar="NAME")
+    add("crashes", cmd_crashes, "read crash reports and logs, group repeats and say what to try").add_argument(
+        "--game", help="Palworld's folder, if it is not found automatically")
     add("troubleshoot", cmd_troubleshoot, "show mods, crashes and what to try").add_argument("--ini")
     saves = add("backup-saves", cmd_backup, "copy your saves and verify the copy")
     saves.add_argument("--to", help="folder for the copies")

@@ -350,6 +350,12 @@ def crashes(folder, most=MOST_CRASHES):
             "mod_loader_in_stack": with_loader, "recent": recent}
 
 
+def crash_groups(folder, game):
+    """The crashes and unexpected stops of this PC grouped by what happened (see crashes.py)."""
+    from . import crashes as reader
+    return reader.analyse(folder, game)["groups"][:12] if folder else []
+
+
 def game_program(game):
     """Name and exact size of the game's program, or None. modules.json needs both before it can allow a build."""
     folder = binaries(game) if game else None
@@ -432,6 +438,7 @@ def collect(folder=None, info=None, pc=True):
     part("other_account", system.other_account)
     part("config_changes", lambda: config_changes(settings))
     part("crashes", lambda: crashes(settings))
+    part("crash_groups", lambda: crash_groups(settings, game))
     part("game_drive_free_gb", lambda: round(shutil.disk_usage(game).free / 1024 ** 3, 1) if game else None)
     if folder and pc:
         part("pc_check", lambda: pc_check(folder))

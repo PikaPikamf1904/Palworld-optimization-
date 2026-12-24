@@ -9,7 +9,7 @@ import re
 import zipfile
 from pathlib import Path
 
-from . import checks, facts, recorder, system
+from . import checks, crashes, facts, recorder, system
 
 ALLOWED = (".csv", ".json", ".jsonl", ".md", ".txt", ".html")
 
@@ -61,6 +61,7 @@ def _facts_texts():
     yield "check.txt", checks.to_text(checks.run(info)) + "\n"
     yield "system.json", json.dumps(info, indent=2) + "\n"
     yield "crashes.txt", json.dumps(facts.crashes(system.config_dir()), indent=1) + "\n"
+    yield "crash-groups.txt", crashes.to_text(crashes.analyse()) + "\n"
 
 
 def _texts(only=None):
