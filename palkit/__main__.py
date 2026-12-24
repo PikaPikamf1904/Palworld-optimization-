@@ -16,10 +16,14 @@ try:
         TESTED_GAME_VERSION,
         __version__,
         ammo,
+        analysis,
         backup,
         bundle,
         captures,
         checks,
+        diagnose,
+        facts,
+        modules,
         profiles,
         recorder,
         report,
@@ -27,6 +31,7 @@ try:
         system,
         ui,
     )
+    from . import menu as screens
 except (ImportError, SyntaxError, AttributeError) as error:
     sys.exit(f"Error: this copy of palkit is incomplete or damaged. Extract the whole package again. ({error})")
 
@@ -204,12 +209,39 @@ def cmd_backup(args):
     print(f"{'Copied and verified' if new else 'Nothing changed since'} {folder}")
 
 
+def all_modules_off(game=None):
+    """Turn every palkit module off. Returns what is known about the installation, or None."""
+    try:
+        where = modules.target(game)
+    except modules.ModuleError:
+        print("Palworld was not found, so there were no modules to turn off.")
+        return None
+    turned = modules.turn_off(where)
+    print(f"Turned off: {', '.join(turned)}." if turned else "No palkit module was on.")
+    return where
+
+
+def cmd_restore(args):
+    all_modules_off(args.game)
+    if args.ini or system.config_dir():
+        require_closed()
+        undo(ini_path(args))
+    else:
+        print("Palworld was not found, so there was no settings file to clean.")
+
+
 def cmd_uninstall(args):
     require_closed()
     if args.ini or system.config_dir():
         undo(ini_path(args))
     else:
         print("Palworld was not found, so there was no settings file to clean.")
+    where = all_modules_off(args.game)
+    if where and modules.read_record(where["folder"]):
+        kept = modules.uninstall(where)
+        print("Removed palkit's mod files from the game." if not kept else
+              f"Removed palkit's mod files. These stayed in {where['folder']}, because palkit did not write them "
+              f"or they changed since: {', '.join(kept)}")
     recorder.MANGOHUD_CONF.unlink(missing_ok=True)
     if not system.IS_WINDOWS:
         print("In Steam, clear Palworld's launch options.")
@@ -218,15 +250,150 @@ def cmd_uninstall(args):
     print(f"Now delete this folder: {recorder.ROOT}")
 
 
-def ask_profile():
-    names = list(profiles.load_config()["profiles"])
-    print("\n".join(f"  {n}. {name}" for n, name in enumerate(names, 1)))
-    choice = input("Which profile? ").strip()
-    return names[int(choice) - 1] if choice.isdigit() and 0 < int(choice) <= len(names) else None
+def module_list(data, where, problem=None):
+    lines = []
+    state = modules.state(where, data) if where else None
+    if state:
+        word = "installed" if state["installed"] else "partly installed; install again" if state["partly"] else "not installed"
+        lines.append(f"PalkitRuntime mod: {word}.")
+    else:
+        lines.append(f"{problem}.")
+    for module in data["modules"]:
+        found = state["modules"][module["id"]] if state else {"on": False, "options": {}}
+        lines.append(f"\n  {module['id']}  [{'ON' if found['on'] else 'off'}]"
+                     f"{'  experimental' if module['experimental'] else ''}\n    {module['title']}: {module['description']}\n"
+                     f"    Risk: {module['risk']}")
+        if found["options"]:
+            lines.append("    Options: " + ", ".join(f"{k}={v}" for k, v in found["options"].items()))
+    if where:
+        blockers = modules.install_blockers(where) + modules.warnings(where)
+        lines += [""] + [f"Note: {text}" for text in blockers]
+    return "\n".join(lines)
 
 
-def menu_apply():
-    return ["apply", name] if (name := ask_profile()) else None
+def cmd_modules(args):
+    data = modules.catalog()
+    if args.action == "list":
+        try:
+            print(module_list(data, modules.target(args.game)))
+        except modules.ModuleError as error:
+            print(module_list(data, None, str(error)))
+        return
+    where = modules.target(args.game)
+    if args.action == "off":
+        turned = modules.turn_off(where, args.names or None)
+        print(f"Turned off: {', '.join(turned)}." if turned else "Nothing was on.")
+        return
+    if args.names and args.action != "on":
+        raise modules.ModuleError(f"'modules {args.action}' takes no names")
+    if args.action == "uninstall":
+        kept = modules.uninstall(where)
+        print("Removed." if not kept else f"Removed, except files palkit did not write or that changed: {', '.join(kept)}")
+        return
+    if args.action == "install":
+        folder = modules.install(where)
+        print(f"Installed to {folder}. Every module starts off.\n" + "\n".join(modules.warnings(where)))
+        return
+    if len(args.names) != 1:
+        raise modules.ModuleError("name one module: palkit modules on NAME")
+    name = args.names[0]
+    module = next((m for m in data["modules"] if m["id"] == name), None)
+    options = {}
+    for pair in args.option:
+        key, equals, value = pair.partition("=")
+        if not equals:
+            raise modules.ModuleError(f"write an option as name=value, not '{pair}'")
+        options[key] = value
+    accept = args.yes
+    if module and module["experimental"] and not accept:
+        blockers = modules.module_blockers(where, data, module)
+        if blockers:
+            raise modules.ModuleError(" ".join(blockers))
+        print("\n".join([f"'{name}' is experimental.", f"Risk: {module['risk']}", *modules.warnings(where)]))
+        if not (sys.stdin and sys.stdin.isatty()):
+            raise modules.ModuleError("add --yes to turn an experimental module on")
+        accept = input("Type yes to turn it on: ").strip().lower() == "yes"
+        if not accept:
+            raise modules.ModuleError("not confirmed, so nothing was changed")
+    modules.turn_on(where, name, options, accept)
+    print(f"'{name}' is on. It takes effect when the game starts (or within 10 s if the game loaded the mod already).\n"
+          "To undo everything: palkit restore")
+
+
+def cmd_diagnose(args):
+    if not checks.may_capture():
+        print("Recording frames needs administrator rights. Windows asks now; the diagnosis goes on in the new window.")
+        if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd", "diagnose"):
+            sys.exit(0)
+    with system.only_one():  # Not around the lines above: the new window needs the lock.
+        diagnose.run(args.minutes, not args.no_launch, args.key, not args.no_open)
+
+
+def results_folder(name):
+    path = Path(name)
+    return path if path.is_dir() else recorder.RESULTS / name
+
+
+def cmd_analyze(args):
+    folder = results_folder(args.folder) if args.folder else next(iter(analysis.recordings()), None)
+    if folder is None:
+        raise captures.CaptureError("there is no diagnosis yet. Run: palkit diagnose")
+    result = analysis.write(folder)
+    print(analysis.summary_text(result))
+    print(f"\nSaved {analysis.locate(folder) / 'report.html'}")
+
+
+def cmd_results(args):
+    if not args.open:
+        lines = [f"{folder.name}: {text}" for folder, text in diagnose.history()]
+        print("\n".join(lines) if lines else "No diagnosis yet. Run: palkit diagnose")
+        return
+    folder = results_folder(args.open)
+    if folder.name.startswith("diagnose-") and not (folder / "report.html").is_file():
+        analysis.write(folder)
+    page = next((folder / n for n in ("report.html", "report.md") if (folder / n).is_file()), None)
+    if page is None:
+        raise captures.CaptureError(f"there is no report in {folder}")
+    text = (folder / "report.md").read_text(encoding="utf-8", errors="replace")
+    print(text.split("## Findings")[0].strip())
+    print(f"\nThe full report: {page}")
+    diagnose.open_file(page)
+
+
+def cmd_troubleshoot(args):
+    print("Checks\n" + checks.to_text(checks.run()))
+    game = facts.game_dir()
+    if game:
+        inventory = facts.inventory(game)
+        print(f"\nMod loader: {inventory['loader']}")
+        for item in inventory["loader_files"]:
+            print(f"  {item['name']}  changed {item['changed']}  version {item['version'] or 'unknown'}")
+        others = facts.other_mods(inventory)
+        print(f"Other mods: {', '.join(others) if others else 'none found'}")
+        log = inventory["ue4ss_log"]
+        if log:
+            print(f"UE4SS.log, last written {log['written']}: started {', '.join(log['started']) or 'no mods'}; "
+                  f"{log['error_lines']} error lines")
+        if inventory["loader"] != "none":
+            print("If you did not install a mod loader: close the game, move dwmapi.dll from Pal\\Binaries\\Win64 to "
+                  "your Desktop, and test again. Moving it back undoes this.")
+    else:
+        print("\nPalworld was not found, so its mods were not looked at.")
+    crashes = facts.crashes(system.config_dir())
+    if crashes["total"]:
+        print(f"\nCrash reports: {crashes['total']}. Newest days: " +
+              ", ".join(f"{day} ({count})" for day, count in sorted(crashes["by_day"].items())[-5:]))
+        print("Kinds: " + ", ".join(f"{kind} {count}" for kind, count in crashes["by_kind"].items()))
+    else:
+        print("\nCrash reports: none found.")
+    ini = ini_path(args) if args.ini or system.config_dir() else None
+    print(f"\nSettings palkit applied: {len(profiles.status(ini)) if ini else 'unknown'}")
+    for name in session.unfinished():
+        print(f"Unfinished test: palkit session --resume {name}")
+    for folder, text in diagnose.history()[:5]:
+        print(f"Diagnosis {folder.name}: {text}")
+    print("\nIf something is wrong after using palkit: palkit restore undoes its settings and turns its modules off. "
+          "Steam's 'Verify integrity of game files' repairs game files.")
 
 
 def admin_ready():
@@ -238,37 +405,9 @@ def admin_ready():
     return True
 
 
-def menu_quick():
-    return ["session", "--quick", time.strftime("quick-%Y%m%d-%H%M%S")] if admin_ready() else None
-
-
-def menu_benchmark():
-    if not admin_ready() or not (name := ask_profile()):
-        return None
-    scenario = input("Name for this test, for example travel: ").strip() or "travel"
-    return ["session", "--arms", f"vanilla,{name}", "--", scenario]
-
-
 def menu():
     """Shown when palkit is started without a command, for example by double-clicking."""
-    while True:
-        items = [(f"Continue the unfinished test '{name}'", ["session", "--resume", "--", name])
-                 for name in session.unfinished()]
-        items += [("Check this PC", ["check"]), ("Quick look: what holds this PC back? (about 5 minutes)", menu_quick),
-                  ("Benchmark a profile (about an hour)", menu_benchmark),
-                  ("Apply a profile", menu_apply), ("Undo all settings", ["remove"]),
-                  ("Copy my saves to a safe place", ["backup-saves"]), ("Pack results to send to someone", ["bundle"])]
-        print("\nPalworld optimization kit")
-        print("\n".join(f"  {n}. {text}" for n, (text, _) in enumerate(items, 1)) + "\n  0. Quit")
-        choice = input("Choose a number: ").strip()
-        if choice in ("0", ""):
-            return 0
-        if choice.isdigit() and int(choice) <= len(items):
-            command = items[int(choice) - 1][1]
-            if callable(command):
-                command = command()
-            if command:
-                main(command)
+    return screens.Menu(main, admin_ready).show()
 
 
 def write_report(folder, baseline):
@@ -306,7 +445,7 @@ def cmd_ammo_check(args):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="palkit", description="Palworld benchmark and settings kit")
+    parser = argparse.ArgumentParser(prog="palkit", description="Palworld diagnosis, benchmark and settings kit")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command")
 
@@ -354,7 +493,25 @@ def build_parser():
     add("check", cmd_check, "look for anything that would spoil a benchmark")
     packed = add("bundle", cmd_bundle, "pack results into one zip that is safe to send")
     packed.add_argument("--output")
-    add("uninstall", cmd_uninstall, "undo everything outside this folder").add_argument("--ini")
+    for name, function, text in (("uninstall", cmd_uninstall, "undo everything outside this folder"),
+                                 ("restore", cmd_restore, "undo palkit's settings and turn its modules off")):
+        command = add(name, function, text)
+        command.add_argument("--ini")
+        command.add_argument("--game", help="Palworld's folder, if it is not found automatically")
+    mods = add("modules", cmd_modules, "install, list and switch the experimental runtime modules")
+    mods.add_argument("action", nargs="?", default="list", choices=["list", "install", "uninstall", "on", "off"])
+    mods.add_argument("names", nargs="*")
+    mods.add_argument("--option", action="append", default=[], metavar="NAME=VALUE")
+    mods.add_argument("--yes", action="store_true", help="accept that a module is experimental")
+    mods.add_argument("--game")
+    one = add("diagnose", cmd_diagnose, "record while you play and say what slows the game")
+    one.add_argument("--minutes", type=positive, default=diagnose.MINUTES, help="stop after this much play (default 10)")
+    one.add_argument("--no-launch", action="store_true", help="start the game yourself")
+    one.add_argument("--no-open", action="store_true", help="do not open the report afterwards")
+    one.add_argument("--key", default="F9", help="stop key on Windows (default F9)")
+    add("analyze", cmd_analyze, "read a recording again").add_argument("folder", nargs="?")
+    add("results", cmd_results, "list earlier diagnoses, or open one").add_argument("--open", metavar="NAME")
+    add("troubleshoot", cmd_troubleshoot, "show mods, crashes and what to try").add_argument("--ini")
     saves = add("backup-saves", cmd_backup, "copy your saves and verify the copy")
     saves.add_argument("--to", help="folder for the copies")
     saves.add_argument("--verify", action="store_true", help="only check the newest copy")
@@ -388,7 +545,7 @@ def main(argv=None):
     try:
         if args.command is None:
             return menu()
-        changes_settings = args.function in (cmd_apply, cmd_remove, cmd_uninstall, cmd_session)
+        changes_settings = args.function in (cmd_apply, cmd_remove, cmd_restore, cmd_uninstall, cmd_modules, cmd_session)
         with system.only_one() if changes_settings else contextlib.nullcontext():
             args.function(args)
     except (KeyboardInterrupt, EOFError):
