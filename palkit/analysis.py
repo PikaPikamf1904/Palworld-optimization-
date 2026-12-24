@@ -140,7 +140,7 @@ def read_watch(path, limit=20_000):
 def _changed_live(live):
     """Did palkit change settings during this recording? Read from the watcher's file, which a cut-off one has too."""
     events = live.get("events")
-    return live.get("mode") == "adapt" and isinstance(events, list) and any(
+    return isinstance(events, list) and any(
         isinstance(e, dict) and e.get("kind") in ("lower", "raise", "undo") for e in events)
 
 

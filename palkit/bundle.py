@@ -35,7 +35,7 @@ def scrub(text):
     text = re.sub(r"(?i)(userdata[\\/]{1,2})\d+", r"\1(id)", text)
     text = re.sub(r"(?<![0-9A-Fa-f])[0-9A-F]{32}(?![0-9A-Fa-f])", "(id)", text)
     text = re.sub(r"(?i)(?<![\w:-])[0-9A-F]{2}([:-])(?:[0-9A-F]{2}\1){4}[0-9A-F]{2}(?![\w:-])", "(address)", text)
-    text = re.sub(r"(?i)(?<![\w:.])(?:[0-9A-F]{0,4}:){2,7}[0-9A-F]{0,4}(?:%\w+)?(?![\w:])", _hide_ipv6, text)
+    text = re.sub(r"(?i)(?<![\w:.])(?:[0-9A-F]{0,4}:){2,7}[0-9A-F]{0,4}(?:%\w+)?(?![\w:]|\.\d)", _hide_ipv6, text)
     # Four numbers are more often an address than a version, so rather hide too much.
     # Driver and file versions also have four numbers; palkit writes the word before them.
     text = re.sub(r"(?<![\w.])(?<!driver )(?<!version )\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?!\w|\.\d)", "(address)", text)

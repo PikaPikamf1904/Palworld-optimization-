@@ -664,7 +664,7 @@ class Server(ThreadingHTTPServer):
         self.launch = secrets.token_urlsafe(32)  # In the address the browser is started with. Works once.
         # A browser sends a cookie to every port of this PC, so the page's secret for changes is another one.
         self.session = secrets.token_urlsafe(32)  # In the cookie.
-        self.token = secrets.token_urlsafe(32)  # In the page, and with every request that it makes.
+        self.token = secrets.token_urlsafe(32)  # In the first page only, then with every request that it makes.
         self.cookie = f"palkit_{self.server_address[1]}"
         self.seen, self.bye, self.connected = time.monotonic(), None, False
         self.first = threading.Lock()
@@ -748,7 +748,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse(403, "this address was already used or is not right. Start palkit again")
         self._heard()
         if path == "/":
-            page = (WEB / "index.html").read_text(encoding="utf-8").replace("{{token}}", server.token)
+            # The page gets its secret once and keeps it for a reload. The cookie alone, which any program that listens
+            # on this PC may receive, does not give it.
+            page = (WEB / "index.html").read_text(encoding="utf-8").replace("{{token}}", server.token if cookie else "")
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", cookie=cookie)
         if path in STATIC:
             name, kind = STATIC[path]
@@ -774,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
         token = self.headers.get("X-Palkit-Token", "")
         if not (self._from_here() and self.headers.get("Origin") and self._cookie_ok()
                 and hmac.compare_digest(token.encode("utf-8", "replace"), server.token.encode())):
-            return self._refuse(403, "not from this window")
+            return self._refuse(403, "Only the window that palkit opened can be used. Go back to it, or start palkit again.")
         found = re.fullmatch(r"/api/([a-z_]{1,30})", self.path)
         if not found:
             return self._refuse(404, "there is nothing here")

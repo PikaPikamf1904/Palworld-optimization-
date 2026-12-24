@@ -207,7 +207,7 @@ class LiveChangesTest(unittest.TestCase):
     def test_a_recording_says_that_palkit_changed_settings_in_it(self):
         change = {"kind": "lower", "step": "bloom", "value": 0}
         for watcher, wanted in (({"mode": "adapt", "events": [change]}, True), ({"mode": "adapt", "events": []}, False),
-                                ({"mode": "recommend", "events": [change]}, False), ({}, False),
+                                ({"mode": "recommend", "events": [change]}, True), ({}, False),  # The mode can end while playing.
                                 ({"mode": "adapt", "events": "x"}, False), ({"mode": "adapt", "events": [None]}, False)):
             self.assertIs(analysis._changed_live(watcher), wanted, watcher)
         record = history.record({"status": {"live_changes": True}, "metrics": {}})
@@ -269,6 +269,28 @@ class KilledTest(unittest.TestCase):
             self.assertEqual(int(self.lines()["live-settings.set-at"]), round(clock[0]))
         applier.close()
         self.assertEqual(self.lines(), {})
+
+    def test_turning_off_while_playing_ends_the_changes_quietly(self):
+        class Rules(live.tuner.Rules):
+            pass
+        applier = live.ModApplier(self.where)
+        watcher = live.Live("adapt", 60, applier=applier, rules=Rules)
+        self.assertEqual(watcher.mode, "adapt")
+        applier.set({"shadow-distance": 0.6})
+        modules.turn_off(self.where)
+        with mock.patch.object(live.time, "time", return_value=applier.sent + 46):
+            applier.refresh()
+        self.assertTrue(watcher._still_allowed())
+        self.assertEqual((watcher.mode, watcher.controller.steps), ("recommend", []))
+        self.assertIn("stopped changing settings", watcher.note)
+        applier.set({"bloom": 0})
+        applier.close()
+        self.assertEqual(self.lines(), {})
+        modules.turn_on(self.where, "gc-pacing", accept_experimental=True)
+        news = live.MemoryNews(self.where)
+        news.tell(0.0, "normal")
+        modules.turn_off(self.where)
+        news.close()
 
     def test_values_by_hand_and_from_palkit_are_never_mixed(self):
         modules.turn_on(self.where, "live-settings", {"bloom": 2}, accept_experimental=True)
@@ -344,7 +366,8 @@ class WindowTest(test_webui.Served):
 
 class PrivateTest(unittest.TestCase):
     def test_addresses_and_shares_are_replaced(self):
-        for secret, text in (("2001:db8:85a3::8a2e:370:7334", "RemoteAddr: [2001:db8:85a3::8a2e:370:7334]:8211"),
+        for secret, text in (("168.1.5", "RemoteAddr: ::ffff:192.168.1.5:8211"), ("168.1.5", "[::ffff:192.168.1.5]:8211"),
+                             ("2001:db8:85a3::8a2e:370:7334", "RemoteAddr: [2001:db8:85a3::8a2e:370:7334]:8211"),
                              ("fe80::1c2b:3aff:fe4d:5e6f", "bound to fe80::1c2b:3aff:fe4d:5e6f%12"),
                              ("3C-22-FB-1A-2B-3C", "adapter 3C-22-FB-1A-2B-3C is down"), ("3c:22:fb:1a:2b:3c", "from 3c:22:fb:1a:2b:3c"),
                              ("ANNAS-NAS", r"cannot open \\ANNAS-NAS\Games\Palworld\Pal.pak"),
@@ -372,6 +395,10 @@ class LogTest(unittest.TestCase):
             self.assertIsNone(crashes.read_log(path)["kind"])
             path.write_text("\n".join([*normal, error, "LogPal: x"]), encoding="utf-8")
             self.assertEqual(crashes.read_log(path)["kind"], "rendering")
+            calls = [f"LogWindows: Error: [Callstack] 0x{n:016x} Palworld!UnknownFunction []" for n in range(60)]
+            path.write_text("\n".join([*normal, "LogWindows: Error: Fatal error!", "LogWindows: Error: Ran out of memory "
+                                       "allocating 65536 bytes", *calls, "LogExit: x"]), encoding="utf-8")
+            self.assertEqual(crashes.read_log(path)["kind"], "out-of-memory")
 
 
 class JunctionTest(unittest.TestCase):

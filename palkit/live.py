@@ -6,6 +6,7 @@ only through palkit's runtime mod in a program it was tested with. Everywhere el
 """
 
 import collections
+import contextlib
 import csv
 import json
 import statistics
@@ -156,6 +157,11 @@ def live_steps(settings, game):
     return steps
 
 
+def _take_away(where, module, options):
+    with contextlib.suppress(modules.ModuleError):  # Turned off meanwhile: then nothing is in use any more.
+        modules.set_options(where, module, dict.fromkeys(options))
+
+
 class ModApplier:
     """Hands values to the runtime mod's live-settings module. Refuses wherever that module may not run.
 
@@ -193,20 +199,27 @@ class ModApplier:
 
     def set(self, values):
         self.used |= set(values)
-        self.sent = time.time()
-        modules.set_options(self.where, MODULE, {**dict.fromkeys(self.stale), **values, "set-at": round(self.sent)})
+        self._send({**dict.fromkeys(self.stale), **values})
         self.stale = set()
+
+    def _send(self, values):
+        if self.why_not:
+            return
+        self.sent = time.time()
+        try:
+            modules.set_options(self.where, MODULE, {**values, "set-at": round(self.sent)})
+        except modules.ModuleError as error:  # Turned off while playing. That took palkit's values away as well.
+            self.why_not = str(error)
 
     def refresh(self):
         """Say that palkit is still there. The module gives everything back two minutes after the last word, so
         that nothing stays when palkit is killed or the PC goes off."""
         if self.used and not 0 <= time.time() - self.sent < self.REPEAT:  # Below 0: the PC's clock was set back.
-            self.sent = time.time()
-            modules.set_options(self.where, MODULE, {"set-at": round(self.sent)})
+            self._send({})
 
     def close(self):
-        if self.used or self.stale:  # Without its options the module puts the game's own values back.
-            modules.set_options(self.where, MODULE, dict.fromkeys((*self.used, *self.stale, "set-at")))
+        if (self.used or self.stale) and not self.why_not:  # Without its options the module puts the game's values back.
+            _take_away(self.where, MODULE, (*self.used, *self.stale, "set-at"))
 
 
 class MemoryNews:
@@ -233,7 +246,7 @@ class MemoryNews:
 
     def close(self):
         if self.state is not None and not self.why_not:
-            modules.set_options(self.where, "gc-pacing", {"pressure": None})
+            _take_away(self.where, "gc-pacing", ("pressure",))
 
 
 class Live:
@@ -278,6 +291,7 @@ class Live:
             self.news.tell(now, state)
         if self.applier:
             self.applier.refresh()
+            self._still_allowed()
         if now >= self.next:
             self.next = now + EVERY
             window = self.windows.window(now, self.status.get("state", "recording") == "recording", state)
@@ -297,11 +311,21 @@ class Live:
             if self.target and window.median_ms > tuner.budget_ms(self.target) * tuner.Rules.over:
                 self.over += passed
 
+    def _still_allowed(self):
+        """Go on without changing anything once the module was turned off while playing. True if that just happened."""
+        if self.mode != "adapt" or not self.applier.why_not:
+            return False
+        self.mode, self.note = "recommend", "palkit stopped changing settings while playing: " + self.applier.why_not
+        self.controller = tuner.Controller(self.target, [], self.priority, self.floor, rules=self.controller.rules)
+        return True
+
     def _act(self, now, window, decision):
         if decision.kind in ("lower", "raise", "undo") and self.applier:
             level = self.controller.level  # A step at its usual value is given back to the game.
             self.applier.set({s.id: s.values[level[s.id]] if level[s.id] else None
                               for s in self.controller.steps if s.id in self.controller.order})
+            if self._still_allowed():
+                return
         if decision.kind in ("hold", "off"):
             return
         last = self.events[-1] if self.events else None

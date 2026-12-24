@@ -2,7 +2,9 @@
 (function () {
   "use strict";
 
-  var token = document.querySelector('meta[name="token"]').content;
+  // Only the first page holds the token. A reload finds it here: this storage belongs to this window and address.
+  var token = document.querySelector('meta[name="token"]').content || sessionStorage.getItem("token") || "";
+  sessionStorage.setItem("token", token);
   var main = document.getElementById("content");
   var nav = document.querySelector("nav");
   var messageBox = document.getElementById("message");
