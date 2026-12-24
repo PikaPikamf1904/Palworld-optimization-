@@ -6,6 +6,7 @@ import json
 import random
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -14,8 +15,10 @@ from unittest import mock
 from palkit import __main__ as cli
 from palkit import bundle, facts, modules, profiles, recorder, system
 
+HEADER = {"time_stamp": 1111, "image_size": 2222, "checksum": 3333}
 CATALOG = {
     "format": 1, "runtime": "0.1.0", "game_files": {"Palworld-Win64-Shipping.exe": 1000, "PalServer-Win64-Shipping.exe": 77},
+    "game_headers": {"Palworld-Win64-Shipping.exe": HEADER, "PalServer-Win64-Shipping.exe": HEADER},
     "modules": [
         {"id": "profiler", "title": "Profiler", "description": "Measures.", "kind": "profiler",
          "sides": ["client", "listen", "server"], "experimental": False, "risk": "Little.", "evidence": "None.",
@@ -29,6 +32,16 @@ CATALOG = {
 }
 
 
+def program(size=1000, time_stamp=1111, image_size=2222, checksum=3333):
+    """A synthetic Windows program: only the header fields palkit reads, padded to `size` bytes."""
+    data = bytearray(max(size, 256))
+    data[:2], data[60:64], data[128:132] = b"MZ", (128).to_bytes(4, "little"), b"PE\0\0"
+    data[152:154] = b"\x0b\x02"
+    for at, value in ((136, time_stamp), (208, image_size), (216, checksum)):
+        data[at:at + 4] = value.to_bytes(4, "little")
+    return bytes(data[:size])
+
+
 class Temp(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -40,7 +53,7 @@ class Temp(unittest.TestCase):
         self.write("kit/mod/PalkitRuntime/Scripts/modules/pacing.lua", "-- pacing")
         self.write("kit/mod/PalkitRuntime/enabled.txt", "")  # Must never be copied.
         self.game = self.dir / "Palworld"
-        self.write("Palworld/Pal/Binaries/Win64/Palworld-Win64-Shipping.exe", "x" * 1000)
+        self.write("Palworld/Pal/Binaries/Win64/Palworld-Win64-Shipping.exe", program())
         self.closed = mock.patch.object(system, "game_running", return_value=False)
         self.closed.start()
         self.addCleanup(self.closed.stop)
@@ -235,6 +248,202 @@ class Switching(Temp):
                 self.assertEqual(cli.main(["uninstall", "--ini", str(ini), *game]), 0)
         self.assertFalse(folder.exists())
         self.assertIn("official servers", out.getvalue())
+
+
+LIVE = {
+    **CATALOG,
+    "modules": [*CATALOG["modules"],
+                {"id": "live-settings", "title": "Live", "description": "Settings.", "kind": "optimization",
+                 "sides": ["client"], "experimental": True, "risk": "Unknown.", "evidence": "None.",
+                 "options": {"volumetric-clouds": {"type": "number", "default": None, "min": -2, "max": 4},
+                             "view-distance": {"type": "number", "default": None, "min": 0.4, "max": 3},
+                             "pressure": {"type": "choice", "default": None, "choices": ["normal", "high"]},
+                             "pressure-at": {"type": "number", "default": None, "min": 0, "max": 100000000000,
+                                             "stamp_of": "pressure"}}}],
+}
+
+
+class LiveOptions(Temp):
+    def setUp(self):
+        super().setUp()
+        self.write("kit/mod/PalkitRuntime/modules.json", json.dumps(LIVE))
+        self.folder = self.loader()
+        modules.install(self.where(), self.source)
+
+    def set(self, name, **options):
+        return modules.set_options(self.where(), name, {k.replace("_", "-"): v for k, v in options.items()}, self.source)
+
+    def text(self):
+        return (self.folder / "settings.txt").read_text()
+
+    def on(self, name="live-settings"):
+        modules.turn_on(self.where(), name, accept_experimental=True, source=self.source)
+
+    def test_only_a_module_that_is_on_and_allowed_can_be_changed(self):
+        with self.assertRaisesRegex(modules.ModuleError, "not on"):
+            self.set("live-settings", view_distance=1)
+        with self.assertRaisesRegex(modules.ModuleError, "no module"):
+            self.set("nothing", x=1)
+        self.on()
+        before = self.text()
+        with mock.patch.object(system, "game_running", return_value=True):  # Allowed while the game runs.
+            self.assertEqual(self.set("live-settings", view_distance=1.5), ["view-distance"])
+        self.assertIn("live-settings.view-distance=1.5", self.text())
+        self.assertEqual(before + "live-settings.view-distance=1.5\n", self.text())
+        # Every other blocker still counts.
+        self.write("Palworld/Pal/Binaries/Win64/Palworld-Win64-Shipping.exe", program(1001))
+        with self.assertRaisesRegex(modules.ModuleError, "1001 bytes") as caught:
+            self.set("live-settings", view_distance=2)
+        self.assertEqual(caught.exception.reason, "version")
+        self.write("Palworld/Pal/Binaries/Win64/Palworld-Win64-Shipping.exe", program())
+        (self.game / "Pal/Binaries/Win64/dwmapi.dll").unlink()
+        with self.assertRaises(modules.ModuleError) as caught:
+            self.set("live-settings", view_distance=2)
+        self.assertEqual(caught.exception.reason, "loader")
+        self.assertIn("view-distance=1.5", self.text())
+
+    def test_values_are_checked_and_written_the_way_the_mod_reads_them(self):
+        self.on()
+        self.set("live-settings", volumetric_clouds=-1.5, view_distance="1e0")
+        self.assertIn("live-settings.volumetric-clouds=-1.5\n", self.text())
+        self.assertIn("live-settings.view-distance=1\n", self.text())
+        for text, written in ((".5", "0.5"), ("+2", "2"), ("2.", "2."), (" 3 ", "3")):
+            self.set("live-settings", view_distance=text)
+            self.assertIn(f"live-settings.view-distance={written}\n", self.text())
+            self.assertRegex(written, r"^-?\d+\.?\d*$")  # The pattern settings.lua accepts.
+        before = self.text()
+        for options in ({"view_distance": 9}, {"view_distance": "nan"}, {"volumetric_clouds": "-3"},
+                        {"view_distance": True}, {"nothing": 1}, {"nothing": None}, {"pressure": "hot"},
+                        {"view_distance": 2, "volumetric_clouds": 99}):
+            with self.assertRaises(modules.ModuleError):
+                self.set("live-settings", **options)
+        self.assertEqual(self.text(), before, "a refused call writes nothing")
+
+    def test_none_takes_a_line_away_and_nothing_is_written_when_nothing_changes(self):
+        self.on()
+        self.set("live-settings", view_distance=2, volumetric_clouds=1)
+        written = []
+        real = profiles._replace
+
+        def note(path, data):
+            written.append(path.name)
+            real(path, data)
+
+        with mock.patch.object(profiles, "_replace", note):
+            self.assertEqual(self.set("live-settings", view_distance=2, volumetric_clouds="1"), [])
+            self.assertEqual(self.set("live-settings", pressure=None), [])
+            self.assertEqual(written, [])
+            self.assertEqual(self.set("live-settings", view_distance=None, volumetric_clouds=1), ["view-distance"])
+        self.assertEqual(written.count("settings.txt"), 1, "one write of the settings per call")
+        self.assertNotIn("view-distance", self.text())
+        self.assertIn("live-settings=on\n", self.text())
+        state = modules.state(self.where(), modules.catalog(self.source))
+        self.assertEqual(state["modules"]["live-settings"]["options"],
+                         {"volumetric-clouds": "1", "view-distance": None, "pressure": None, "pressure-at": None})
+        # The record follows, so uninstall still knows the file as palkit's own.
+        modules.turn_off(self.where())
+        self.assertEqual(modules.uninstall(self.where()), [])
+
+    def test_a_value_is_stamped_with_the_time_it_was_sent(self):
+        self.on()
+        with mock.patch.object(time, "time", return_value=1_800_000_000.7):
+            self.assertEqual(self.set("live-settings", pressure="high"), ["pressure", "pressure-at"])
+        self.assertIn("live-settings.pressure-at=1800000000\n", self.text())
+        with mock.patch.object(time, "time", return_value=1_800_000_020.0):
+            self.assertEqual(self.set("live-settings", pressure="high"), [], "sent again soon: nothing written")
+        with mock.patch.object(time, "time", return_value=1_800_000_040.0):
+            self.assertEqual(self.set("live-settings", pressure="high"), ["pressure-at"], "a heartbeat")
+        with mock.patch.object(time, "time", return_value=1_800_000_041.0):
+            self.assertEqual(self.set("live-settings", pressure="normal"), ["pressure", "pressure-at"])
+        self.assertEqual(self.set("live-settings", pressure=None), ["pressure", "pressure-at"])
+        self.assertNotIn("pressure", self.text())
+
+    def test_the_first_line_of_a_name_counts_as_in_the_mod(self):
+        self.on()
+        path = self.folder / "settings.txt"
+        path.write_bytes(b"\xef\xbb\xbfformat=1\r\nlive-settings=on\r\nlive-settings=off\r\n"
+                         b"live-settings.view-distance=1\r\n")
+        self.assertEqual(modules.read_settings(self.folder)["live-settings"], "on")
+        self.assertEqual(modules.read_settings(self.folder)["format"], "1")
+        self.assertEqual(self.set("live-settings", view_distance=2), ["view-distance"])
+        self.assertEqual(self.text(), "format=1\nlive-settings=on\nlive-settings=off\nlive-settings.view-distance=2\n")
+
+
+class Versions(Temp):
+    def reason(self, name="pacing"):
+        data = modules.catalog(self.source)
+        found = modules.why_not(self.where(), data, next(m for m in data["modules"] if m["id"] == name))
+        for entry in found:
+            self.assertEqual(entry["title"], modules.REASONS[entry["reason"]])
+        return [entry["reason"] for entry in found]
+
+    def test_the_header_of_a_program(self):
+        path = self.write("x.exe", program(time_stamp=5, image_size=6, checksum=4294967295))
+        self.assertEqual(modules.program_header(path), {"time_stamp": 5, "image_size": 6, "checksum": 4294967295})
+        rng = random.Random(5)
+        for data in (b"", b"MZ", program(100), program(200), b"x" * 1000, program()[:128] + b"no"):
+            self.assertIsNone(modules.program_header(self.write("x.exe", data)))
+        for _ in range(300):
+            damaged = bytearray(program())
+            for _ in range(rng.randrange(1, 9)):
+                damaged[rng.randrange(256)] = rng.randrange(256)
+            found = modules.program_header(self.write("x.exe", bytes(damaged)))
+            self.assertTrue(found is None or set(found) == set(modules.HEADER_KEYS))
+        self.assertIsNone(modules.program_header(self.dir / "not there"))
+
+    def test_one_reason_for_each_refusal(self):
+        folder = self.loader()
+        modules.install(self.where(), self.source)
+        self.assertEqual(self.reason(), [])
+        path = "Palworld/Pal/Binaries/Win64/Palworld-Win64-Shipping.exe"
+        for changed in (program(1001), program(time_stamp=1), program(image_size=1), program(checksum=1), b"x" * 1000):
+            self.write(path, changed)
+            self.assertEqual(self.reason(), ["version"])
+            self.assertEqual(self.reason("profiler"), [], "reading is always allowed")
+        self.write(path, program())
+        with mock.patch.object(system, "game_running", return_value=True):
+            self.assertEqual(self.reason(), ["running"])
+        self.assertEqual(self.reason("far"), ["side"])
+        (folder / "Scripts/main.lua").unlink()
+        self.assertEqual(self.reason(), ["file"])
+
+    def test_a_recorded_size_without_a_recorded_header_is_not_enough(self):
+        self.loader()
+        data = {**CATALOG, "game_headers": {}}
+        self.write("kit/mod/PalkitRuntime/modules.json", json.dumps(data))
+        modules.install(self.where(), self.source)
+        self.assertEqual(self.reason(), ["version"])
+
+    def test_a_program_never_tried_and_a_second_untested_program(self):
+        self.loader()
+        data = {**CATALOG, "game_files": {"PalServer-Win64-Shipping.exe": 1000},
+                "game_headers": {"PalServer-Win64-Shipping.exe": HEADER}}
+        self.write("kit/mod/PalkitRuntime/modules.json", json.dumps(data))
+        modules.install(self.where(), self.source)
+        self.assertEqual(self.reason(), ["untested"])
+        # A tested server program beside an untested one does not make the installation tested.
+        self.write("Palworld/Pal/Binaries/Win64/PalServer-Win64-Shipping.exe", program())
+        self.assertEqual(self.reason(), ["untested"])
+
+    def test_other_builds_of_the_game_and_no_game_at_all(self):
+        (self.game / "Pal/Binaries/Win64/Palworld-Win64-Shipping.exe").unlink()
+        with self.assertRaises(modules.ModuleError) as caught:
+            self.where()
+        self.assertEqual(caught.exception.reason, "file")
+        self.write("Palworld/Pal/Binaries/WinGDK/Palworld-WinGDK-Shipping.exe", "x")
+        with self.assertRaisesRegex(modules.ModuleError, "Store") as caught:
+            self.where()
+        self.assertEqual(caught.exception.reason, "platform")
+
+    def test_what_the_mod_said_last(self):
+        folder = self.loader()
+        folder.mkdir(parents=True)
+        lines = [{"t": 1, "ev": "module", "mod": "a", "state": "on", "why": "started"},
+                 {"t": 2, "ev": "module", "mod": "a", "state": "failed", "why": "boom", "reason": "error"},
+                 {"t": 3, "ev": "module", "mod": ["x"]}, {"t": 4, "ev": "sample"}]
+        (folder / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        self.assertEqual(modules.last_results(folder), {"a": {"state": "failed", "why": "boom", "reason": "error"}})
+        self.assertEqual(modules.last_results(None), {})
 
 
 class Facts(Temp):

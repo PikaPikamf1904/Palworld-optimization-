@@ -10,6 +10,8 @@ import hashlib
 import json
 import math
 import re
+import threading
+import time
 from pathlib import Path
 
 from . import facts, profiles, recorder, system
@@ -23,8 +25,38 @@ OFFICIAL_WARNING = ("Mods are forbidden on Pocketpair's official servers and can
                     "Turn every module off and remove the mod loader before you join one.")
 
 
+HEADER_KEYS = ("time_stamp", "image_size", "checksum")
+STAMP_SECONDS = 30  # An option that records when a value was sent is refreshed only when it is this old.
+NUMBER = re.compile(r"-?[0-9]+(\.[0-9]*)?")  # The only way of writing a number that the mod reads.
+CLOSE_GAME = "Palworld is running. Close it first."
+# Other builds of the game: a file that shows which one it is, and why the mod cannot be used there.
+OTHER_BUILDS = (
+    ("Pal/Binaries/WinGDK/Palworld-WinGDK-Shipping.exe",
+     "This is the Microsoft Store or Xbox version of the game. palkit's mod has never been tried with it."),
+    ("Pal/Binaries/Linux/PalServer-Linux-Shipping",
+     "This is the Linux build of the server. The mod loader only works with the Windows build."),
+)
+# Why something was refused. The mod writes the same words as "reason" in its events.
+REASONS = {
+    "running": "The game is running",
+    "loader": "No working mod loader",
+    "file": "A file is missing",
+    "platform": "This version of the game cannot use the mod",
+    "side": "Wrong kind of game",
+    "version": "Untested game version",
+    "untested": "Not tested enough",
+    "start": "The module did not start",
+    "error": "The module stopped after an error",
+}
+_WRITE = threading.RLock()  # One writer of settings.txt at a time inside this program.
+
+
 class ModuleError(RuntimeError):
-    """The mod or a module cannot be changed."""
+    """The mod or a module cannot be changed. `reason` is a key of REASONS, or None."""
+
+    def __init__(self, message, reason=None):
+        super().__init__(message)
+        self.reason = reason
 
 
 # ---------------------------------------------------------------- the runtime's events
@@ -94,6 +126,8 @@ def catalog(source=None):
                 if not re.fullmatch(r"[\w.-]+", name) or option["type"] not in ("number", "choice"):
                     raise ValueError(name)
         data["game_files"] = dict(data.get("game_files") or {})
+        data["game_headers"] = {name: {key: int(header[key]) for key in HEADER_KEYS}
+                                for name, header in (data.get("game_headers") or {}).items()}
         if len({m["id"] for m in data["modules"]}) != len(data["modules"]):
             raise ValueError("repeated id")
     except OSError as error:
@@ -105,18 +139,47 @@ def catalog(source=None):
 
 # ---------------------------------------------------------------- where it goes
 
+def program_header(path):
+    """{"time_stamp", "image_size", "checksum"} from a Windows program's header, or None.
+
+    Three numbers that the compiler and linker wrote into the first bytes of the file. The mod reads the same ones,
+    so a program counts as tested only if its size and these numbers are all the recorded ones.
+    """
+    try:
+        with open(path, "rb") as handle:
+            start = handle.read(64)
+            if len(start) < 64 or start[:2] != b"MZ":
+                return None
+            handle.seek(int.from_bytes(start[60:64], "little"))
+            head = handle.read(92)
+    except OSError:
+        return None
+    if len(head) < 92 or head[:4] != b"PE\0\0" or head[24:26] not in (b"\x0b\x01", b"\x0b\x02"):
+        return None
+    at = {"time_stamp": 8, "image_size": 80, "checksum": 88}
+    return {key: int.from_bytes(head[at[key]:at[key] + 4], "little") for key in HEADER_KEYS}
+
+
 def target(game=None):
     """What is known about the installation the mod would go into."""
     game = Path(game) if game else facts.game_dir()
     if game is None or not game.is_dir():
-        raise ModuleError("Palworld was not found. Install it with Steam and start it once")
+        raise ModuleError("Palworld was not found. Install it with Steam and start it once", "file")
     program = facts.game_program(game)
     if program is None:
-        raise ModuleError(f"there is no Palworld program in {game}. Verify the game files in Steam")
+        for relative, why in OTHER_BUILDS:
+            if facts.find(game, relative):
+                raise ModuleError(why, "platform")
+        raise ModuleError(f"there is no Palworld program in {game}. Verify the game files in Steam", "file")
+    programs = []
+    for name in (facts.CLIENT_PROGRAM, *facts.SERVER_PROGRAMS):
+        path = facts.find(facts.binaries(game), name)
+        if path and path.is_file():
+            programs.append({"name": path.name, "size": path.stat().st_size, "header": program_header(path)})
     loader = facts.loader(game)
     mods = loader["mods_folder"]
     side = "client" if program["name"].lower() == facts.CLIENT_PROGRAM.lower() else "server"
-    return {"game": game, "program": program["name"], "size": program["bytes"], "side": side,
+    return {"game": game, "program": program["name"], "size": program["bytes"], "programs": programs, "side": side,
             "loader": loader["state"], "loader_files": [f["name"] for f in loader["files"]],
             "folder": mods / NAME if mods else events_folder(game)}
 
@@ -129,28 +192,78 @@ def running():
         return True
 
 
+def _loader_problems(where):
+    if where["loader"] == "none":
+        return [("loader", "UE4SS, the mod loader the modules need, is not in the game. palkit never installs it.")]
+    if where["loader"] == "unclear":
+        return [("loader", f"The mod loader files do not fit together ({', '.join(where['loader_files'])}). "
+                           "Sort that out first; 'palkit troubleshoot' lists what is there.")]
+    return []
+
+
 def install_blockers(where):
     """Why the mod cannot be copied into the game now. An empty list means it can."""
-    found = []
-    if running():
-        found.append("Palworld is running. Close it first.")
-    if where["loader"] == "none":
-        found.append("UE4SS, the mod loader the modules need, is not in the game. palkit never installs it.")
-    elif where["loader"] == "unclear":
-        found.append(f"The mod loader files do not fit together ({', '.join(where['loader_files'])}). "
-                     "Sort that out first; 'palkit troubleshoot' lists what is there.")
+    found = [CLOSE_GAME] if running() else []
+    return found + [text for _, text in _loader_problems(where)]
+
+
+def version_problem(data, where):
+    """(reason, sentence) if the game's program is not one the optimizations were tried with, else None."""
+    for program in where["programs"]:
+        name, size = program["name"], program["size"]
+        tested = data["game_files"].get(name)
+        if tested is None:
+            return "untested", (f"Changes to the game are not tested enough for this program ({name} has {size} bytes). "
+                                "So far only the Windows dedicated server has been tried.")
+        start = f"This version of the game has not been tested with the module ({name} has "
+        if tested != size:
+            return "version", f"{start}{size} bytes). A game update is the usual reason."
+        if data["game_headers"].get(name) is None or program["header"] != data["game_headers"][name]:
+            return "version", (f"{start}the tested size, but not the tested header). "
+                               "A game update or a changed file is the usual reason.")
+    return None
+
+
+def module_problems(where, data, module):
+    """[(reason, sentence)]: why one module cannot work in this installation, whether or not the game runs."""
+    found = _loader_problems(where)
+    sides = ("server",) if where["side"] == "server" else ("client", "listen")
+    if not set(sides) & set(module["sides"]):
+        found.append(("side", f"This module works on: {', '.join(module['sides'])}. It does not fit this installation."))
+    if module["kind"] == "optimization":
+        problem = version_problem(data, where)
+        if problem:
+            found.append(problem)
+    folder = where["folder"]
+    record = read_record(folder)
+    if record and record["state"] == "installed":
+        missing = [name for name in record["files"] if name not in (SETTINGS, ENABLED) and not (folder / name).is_file()]
+        if missing:
+            found.append(("file", f"The mod's files are incomplete ({', '.join(missing[:3])} is missing). "
+                                  "Install it again."))
     return found
 
 
 def module_blockers(where, data, module):
-    """Why one module cannot be turned on."""
-    found = install_blockers(where)
-    sides = ("server",) if where["side"] == "server" else ("client", "listen")
-    if not set(sides) & set(module["sides"]):
-        found.append(f"This module works on: {', '.join(module['sides'])}. It does not fit this installation.")
-    if module["kind"] == "optimization" and data["game_files"].get(where["program"]) != where["size"]:
-        found.append(f"This version of the game has not been tested with the module ({where['program']} has "
-                     f"{where['size']} bytes). A game update is the usual reason.")
+    """Why one module cannot be turned on. An empty list means it can."""
+    found = [CLOSE_GAME] if running() else []
+    return found + [text for _, text in module_problems(where, data, module)]
+
+
+def why_not(where, data, module):
+    """module_blockers with the reason of each, for a screen: [{"reason", "title", "text"}]."""
+    found = [("running", CLOSE_GAME)] if running() else []
+    found += module_problems(where, data, module)
+    return [{"reason": reason, "title": REASONS[reason], "text": text} for reason, text in found]
+
+
+def last_results(folder):
+    """{module: {"state", "why", "reason"}}: what the mod last said about each module in the game."""
+    found = {}
+    for event in read_events(folder)[0] if folder else []:
+        if event["ev"] == "module" and isinstance(event.get("mod"), str):
+            found[event["mod"]] = {"state": str(event.get("state") or "")[:20], "why": str(event.get("why") or "")[:300],
+                                   "reason": str(event.get("reason") or "")[:20]}
     return found
 
 
@@ -210,20 +323,23 @@ def read_settings(folder):
     """{name: value} of settings.txt, ignoring comments."""
     raw = _read(folder / SETTINGS) if folder else None
     result = {}
-    for line in (raw or b"").decode("utf-8", "replace").splitlines():
+    for line in (raw or b"").decode("utf-8-sig", "replace").splitlines():
         name, equals, value = line.split("#", 1)[0].partition("=")
         if equals:
-            result[name.strip()] = value.strip()
+            result.setdefault(name.strip(), value.strip())  # The mod uses the first line of a name, too.
     return result
 
 
 def _change_settings(folder, changes):
-    """Set name=value lines, keep everything else, write in one step. The record follows if the file was ours."""
+    """Set name=value lines (None removes one), keep everything else, write in one step.
+
+    The record follows if the file was ours.
+    """
     path = folder / SETTINGS
     raw = _read(path)
     record = read_record(folder)
-    lines = (raw or b"").decode("utf-8", "surrogateescape").splitlines()
-    todo = dict(changes)
+    lines = (raw or b"").removeprefix(b"\xef\xbb\xbf").decode("utf-8", "surrogateescape").splitlines()
+    todo = {name: value for name, value in changes.items() if value is not None}
     if "format" not in read_settings(folder):
         lines.insert(0, "format=1")
     result = []
@@ -236,11 +352,13 @@ def _change_settings(folder, changes):
     result += [f"{name}={value}" for name, value in todo.items()]
     data = ("\n".join(result) + "\n").encode("utf-8", "surrogateescape")
     if record is not None:
-        if raw is None or record["files"].get(SETTINGS) == _sha(raw):
+        old = record["files"].get(SETTINGS)
+        if raw is None or old == _sha(raw):
             record["files"][SETTINGS] = _sha(data)
         else:
             record["files"].pop(SETTINGS, None)  # Edited by hand: from now on it is the player's file.
-        _save_record(folder, record)
+        if record["files"].get(SETTINGS) != old:
+            _save_record(folder, record)
     profiles._replace(path, data)
 
 
@@ -353,8 +471,9 @@ def state(where, data):
     modules = {}
     for module in data["modules"]:
         name = module["id"]
-        options = {key: settings.get(f"{name}.{key}", str(option.get("default"))) for key, option in
-                   module.get("options", {}).items()}
+        options = {key: settings.get(f"{name}.{key}",
+                                     None if option.get("default") is None else str(option["default"]))
+                   for key, option in module.get("options", {}).items()}
         modules[name] = {"on": usable and settings.get(name) == "on", "options": options}
     return {"installed": bool(record and record["state"] == "installed"),
             "partly": bool(record and record["state"] != "installed"),
@@ -383,25 +502,95 @@ def check_option(module, key, value):
     except ValueError:
         number = None
     low, high = option.get("min", -math.inf), option.get("max", math.inf)
-    if number is None or not math.isfinite(number) or not low <= number <= high:
-        raise ModuleError(f"{key} must be a number from {low} to {high}")
-    return value.strip()
+    if number is not None and math.isfinite(number):
+        text = value.strip()
+        if not NUMBER.fullmatch(text):  # "1e1", ".5" or "+2": write it the way the mod reads it.
+            text = str(int(number)) if number == int(number) else f"{number:.6f}".rstrip("0").rstrip(".")
+        if low <= float(text) <= high:
+            return text
+    raise ModuleError(f"{key} must be a number from {low} to {high}")
+
+
+def _stamps(module, changes, settings):
+    """Lines for options that record when another one was sent (they have "stamp_of" in modules.json).
+
+    The mod cannot know how old a value is without them. The same value sent again within STAMP_SECONDS
+    keeps its time, so that nothing is written for it.
+    """
+    found = {}
+    for key, rule in module.get("options", {}).items():
+        of = rule.get("stamp_of")
+        if not of or of not in changes or key in changes:
+            continue
+        line = f"{module['id']}.{key}"
+        if changes[of] is None:
+            found[line] = None
+            continue
+        now = int(time.time())
+        try:
+            age = now - int(settings[line])
+        except (KeyError, ValueError):
+            age = None
+        if settings.get(f"{module['id']}.{of}") != changes[of] or age is None or not 0 <= age < STAMP_SECONDS:
+            found[line] = str(now)
+    return found
+
+
+def _option_lines(module, options, settings):
+    """{"module.option": text, or None to take the line away} for the options that were asked for."""
+    changes = {}
+    for key, value in options.items():
+        if value is None:
+            if key not in module.get("options", {}):
+                raise ModuleError(f"'{module['id']}' has no option '{key}'")
+            changes[key] = None
+        else:
+            changes[key] = check_option(module, key, str(value))
+    lines = {f"{module['id']}.{key}": value for key, value in changes.items()}
+    lines.update(_stamps(module, changes, settings))
+    return lines
 
 
 def turn_on(where, name, options=None, accept_experimental=False, source=None):
     """Turn one module on. The mod must be installed and nothing may block it."""
     data = catalog(source)
     module = _find(data, name)
-    blockers = module_blockers(where, data, module)
+    blockers = why_not(where, data, module)
     if blockers:
-        raise ModuleError(" ".join(blockers))
-    if not state(where, data)["installed"]:
-        raise ModuleError("the mod is not installed yet: palkit modules install")
-    if module["experimental"] and not accept_experimental:
-        raise ModuleError(f"'{name}' is experimental and needs your confirmation. Risk: {module['risk']}")
-    changes = {f"{name}.{key}": check_option(module, key, str(value)) for key, value in (options or {}).items()}
-    _change_settings(where["folder"], {name: "on", **changes})
-    _set_enabled(where["folder"], True)
+        raise ModuleError(" ".join(found["text"] for found in blockers), blockers[0]["reason"])
+    with _WRITE:
+        if not state(where, data)["installed"]:
+            raise ModuleError("the mod is not installed yet: palkit modules install")
+        if module["experimental"] and not accept_experimental:
+            raise ModuleError(f"'{name}' is experimental and needs your confirmation. Risk: {module['risk']}")
+        changes = _option_lines(module, options or {}, read_settings(where["folder"]))
+        _change_settings(where["folder"], {name: "on", **changes})
+        _set_enabled(where["folder"], True)
+
+
+def set_options(where, name, options, source=None):
+    """Change options of a module that is already on, also while the game runs. Returns the names that changed.
+
+    A value of None takes the option's line away, so the module uses its default. One write, and none when
+    nothing changes. The mod reads settings.txt about every 10 seconds; a module with live_options takes the
+    new values without restarting. Another palkit process is kept out by system.only_one(), which the caller holds.
+    """
+    data = catalog(source)
+    module = _find(data, name)
+    with _WRITE:
+        if not state(where, data)["installed"]:
+            raise ModuleError("the mod is not installed yet: palkit modules install")
+        settings = read_settings(where["folder"])
+        if settings.get("format") != "1" or settings.get(name) != "on":
+            raise ModuleError(f"'{name}' is not on, so there is nothing to change. Turn it on first")
+        problems = module_problems(where, data, module)
+        if problems:
+            raise ModuleError(" ".join(text for _, text in problems), problems[0][0])
+        lines = {line: value for line, value in _option_lines(module, options, settings).items()
+                 if settings.get(line) != value}
+        if lines:
+            _change_settings(where["folder"], lines)
+        return sorted(line.partition(".")[2] for line in lines)
 
 
 def turn_off(where, names=None):
@@ -409,14 +598,15 @@ def turn_off(where, names=None):
     folder = where["folder"]
     if folder is None or not folder.is_dir():
         return []
-    settings = read_settings(folder)
-    on = [name for name, value in settings.items() if value == "on" and "." not in name]
-    chosen = on if names is None else list(names)
-    for name in chosen:
-        if not re.fullmatch(r"[a-z0-9-]+", name):
-            raise ModuleError(f"there is no module '{name}'")
-    if chosen:
-        _change_settings(folder, {name: "off" for name in chosen})
-    if names is None or not set(on) - set(chosen):
-        _set_enabled(folder, False)
-    return [name for name in chosen if name in on]
+    with _WRITE:
+        settings = read_settings(folder)
+        on = [name for name, value in settings.items() if value == "on" and "." not in name]
+        chosen = on if names is None else list(names)
+        for name in chosen:
+            if not re.fullmatch(r"[a-z0-9-]+", name):
+                raise ModuleError(f"there is no module '{name}'")
+        if chosen:
+            _change_settings(folder, {name: "off" for name in chosen})
+        if names is None or not set(on) - set(chosen):
+            _set_enabled(folder, False)
+        return [name for name in chosen if name in on]
