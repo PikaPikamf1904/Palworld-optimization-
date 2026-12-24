@@ -111,7 +111,8 @@
         "shadow-resolution": {"type": "number", "default": null, "min": 256, "max": 4096, "help": "Shadow sharpness. Lost: Shadow edges look blocky and soft."},
         "texture-filtering": {"type": "number", "default": null, "min": 0, "max": 16, "help": "Texture sharpness at an angle. Lost: Ground textures blur sooner at shallow angles."},
         "translucent-lighting": {"type": "number", "default": null, "min": 24, "max": 64, "help": "Lighting of smoke and effects. Lost: Smoke and spell effects are lit less precisely."},
-        "volumetric-fog": {"type": "number", "default": null, "min": 0, "max": 1, "help": "Volumetric fog. Lost: Fog loses light shafts and depth; haze looks flatter."}
+        "volumetric-fog": {"type": "number", "default": null, "min": 0, "max": 1, "help": "Volumetric fog. Lost: Fog loses light shafts and depth; haze looks flatter."},
+        "set-at": {"type": "number", "default": null, "min": 0, "max": 100000000000, "help": "When palkit last sent these values (Unix seconds). Values older than two minutes are given back. Leave it out when you write values by hand."}
       }
     }
   ]

@@ -50,6 +50,9 @@ class Applier:
     def set(self, values):
         self.calls.append(values)
 
+    def refresh(self):
+        pass
+
     def close(self):
         self.closed = True
 

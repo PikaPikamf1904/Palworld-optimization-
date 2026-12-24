@@ -57,6 +57,9 @@ class Temp(unittest.TestCase):
         self.closed = mock.patch.object(system, "game_running", return_value=False)
         self.closed.start()
         self.addCleanup(self.closed.stop)
+        no_server = mock.patch.object(system, "server_running", return_value=False)  # One may run on this PC.
+        no_server.start()
+        self.addCleanup(no_server.stop)
 
     def write(self, name, data):
         path = self.dir / name

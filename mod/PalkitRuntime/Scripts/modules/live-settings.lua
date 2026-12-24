@@ -5,6 +5,10 @@
 -- The engine ranks who set a value: a command, as used here, outranks the menu. So once this
 -- module has touched a setting, the menu cannot change that one again until the game is restarted.
 -- Going back means setting the value the game had before.
+--
+-- palkit sends the time with its values and repeats it. Values with an old time are given back, so
+-- nothing stays when palkit is closed by force. Values written by hand have no time and stay.
+local FRESH = 120 -- seconds
 local SETTINGS = { -- name in palkit, name in the engine, lowest, highest
     { "bloom", "r.BloomQuality", 0, 5 },
     { "capsule-shadows", "r.CapsuleShadows", 0, 1 },
@@ -38,6 +42,7 @@ local live = {
 for _, row in ipairs(SETTINGS) do
     live.options[row[1]] = { type = "number", min = row[3], max = row[4] }
 end
+live.options["set-at"] = { type = "number", min = 0, max = 100000000000 }
 
 function live.start(ctx)
     ctx.state = { set = {} }
@@ -46,6 +51,7 @@ end
 -- One setting a turn, so that a set of changes is spread over some seconds.
 function live.step(ctx)
     local set, opts = ctx.state.set, ctx.opts
+    if opts["set-at"] and math.abs(os.time() - opts["set-at"]) > FRESH then opts = {} end
     for _, row in ipairs(SETTINGS) do
         local id, cvar, want = row[1], row[2], opts[row[1]]
         if want ~= set[id] then

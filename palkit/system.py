@@ -253,14 +253,27 @@ def windows_game_pid():
     return windows_pid(GAME_PROCESS)
 
 
-def _is_game(pid):
+def _program(pid):
+    """The file name of a running program, in small letters."""
     # Kernel names are cut at 15 characters, so look at the command. Only its first word counts:
     # Steam and Proton helpers, or a terminal, can mention the game's name later on.
     try:
         program = Path("/proc", pid, "cmdline").read_bytes().split(b"\0", 1)[0]
     except OSError:
-        return False
-    return re.split(rb"[/\\]", program)[-1].lower() == GAME_PROCESS.lower().encode()
+        return ""
+    return re.split(rb"[/\\]", program)[-1].lower().decode("utf-8", "replace")
+
+
+def _is_game(pid):
+    return _program(pid) == GAME_PROCESS.lower()
+
+
+def server_running(names):
+    """True if one of these programs of a dedicated server runs on this PC."""
+    names = {name.lower() for name in names}
+    if IS_WINDOWS:
+        return any(program.lower() in names for _, program, _ in _windows_processes())
+    return any(_program(pid) in names for pid in os.listdir("/proc") if pid.isdigit())
 
 
 _last_game = None

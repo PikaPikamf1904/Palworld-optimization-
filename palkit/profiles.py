@@ -195,11 +195,18 @@ def custom_profiles(config):
 
 
 def save_custom(title, values, name=None):
-    """Save the user's own profile. Returns its name."""
-    config = load_config(custom=False)
-    name = name or "my-" + (re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-") or "profile")
-    entry = _checked_custom(name, {"title": title, "values": values}, {i["id"]: i for i in config["settings"]})
+    """Save the user's own profile. Returns its name. Without a name it is a new one and never replaces another."""
+    by_id = {i["id"]: i for i in load_config(custom=False)["settings"]}
     found = _read_custom()
+    base = name or "my-" + (re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:36].strip("-") or "profile")
+    entry = _checked_custom(base, {"title": title, "values": values}, by_id)
+    if not name:
+        same = next((known for known, other in found.items() if other == entry), None)
+        if same:
+            return same
+        titles = {str(other.get("title")) for other in found.values() if isinstance(other, dict)}
+        tries = ((base, entry["title"]) if n == 1 else (f"{base}-{n}", f"{entry['title'][:54]} ({n})") for n in itertools.count(1))
+        name, entry["title"] = next((new, text) for new, text in tries if new not in found and text not in titles)
     found[name] = entry
     _write_custom(found)
     return name
@@ -456,19 +463,19 @@ def remove(ini, cvars=None):
     chosen = [cvar for cvar in state["applied"] if cvars is None or cvar in cvars]
     everything = len(chosen) == len(state["applied"])
     kept = []
-    if everything and _sha(raw) in (state["original"], *state["written"]) and (
-            original is not None or state["original"] is None):
-        restored = original  # Nobody touched the file since, so put the exact bytes back.
-    else:
-        lines, bom, encoding = _decode(raw)
-        kept = [cvar for cvar in chosen if _undo(lines, cvar, state["applied"][cvar])]
-        if everything and state["own_section"]:
-            _drop_empty_section(lines)
-        restored = _encode(lines, bom, encoding)
-        if everything and original is not None and _content(_decode(original)[0]) == _content(lines):
-            restored = original  # Only blank lines differ.
-        elif raw is None or (everything and state["original"] is None and not _content(lines)):
-            restored = None
+    ours = _sha(raw) in (state["original"], *state["written"])
+    lines, bom, encoding = _decode(raw)
+    kept = [cvar for cvar in chosen if _undo(lines, cvar, state["applied"][cvar])]
+    if everything and state["own_section"]:
+        _drop_empty_section(lines)
+    restored = _encode(lines, bom, encoding)
+    # The old file comes back byte for byte only if nothing but palkit's lines differs from it. That palkit wrote the
+    # present file is not enough: it may have written it around a line that the user had added.
+    then, now = _content(_decode(original)[0]), _content(lines)
+    if everything and original is not None and (then == now or (ours and sorted(then) == sorted(now))):
+        restored = original
+    elif raw is None or (everything and state["original"] is None and not _content(lines)):
+        restored = None
     state["written"].append(_sha(restored))
     if not everything:
         _save_state(ini, state)  # Before the file, so that a power cut in between leaves a file palkit still knows.

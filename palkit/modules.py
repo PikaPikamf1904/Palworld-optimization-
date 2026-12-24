@@ -28,7 +28,7 @@ OFFICIAL_WARNING = ("Mods are forbidden on Pocketpair's official servers and can
 HEADER_KEYS = ("time_stamp", "image_size", "checksum")
 STAMP_SECONDS = 30  # An option that records when a value was sent is refreshed only when it is this old.
 NUMBER = re.compile(r"-?[0-9]+(\.[0-9]*)?")  # The only way of writing a number that the mod reads.
-CLOSE_GAME = "Palworld is running. Close it first."
+CLOSE_GAME = "Palworld or its dedicated server is running. Close it first."
 # Other builds of the game: a file that shows which one it is, and why the mod cannot be used there.
 OTHER_BUILDS = (
     ("Pal/Binaries/WinGDK/Palworld-WinGDK-Shipping.exe",
@@ -185,9 +185,9 @@ def target(game=None):
 
 
 def running():
-    """True if the game is running, or if that cannot be found out."""
+    """True if the game or a dedicated server is running, or if that cannot be found out."""
     try:
-        return system.game_running()
+        return system.game_running() or system.server_running(facts.SERVER_PROGRAMS)
     except RuntimeError:
         return True
 
@@ -444,7 +444,7 @@ def uninstall(where):
     if record is None:
         raise ModuleError("palkit did not install the mod here, so nothing was removed")
     if running():
-        raise ModuleError("Palworld is running. Close it first")
+        raise ModuleError(CLOSE_GAME)
     # enabled.txt first: without it the game no longer loads what is left, even if removal is cut short.
     for name in sorted(record["files"], key=lambda n: n != ENABLED):
         path = folder / name
@@ -551,6 +551,11 @@ def _option_lines(module, options, settings):
     return lines
 
 
+def _left_by_palkit(settings, name):
+    """Lines to take away: options that palkit sent while watching a game that is long over. They carry a time."""
+    return {line: None for line in settings if line.startswith(f"{name}.")} if f"{name}.set-at" in settings else {}
+
+
 def turn_on(where, name, options=None, accept_experimental=False, source=None):
     """Turn one module on. The mod must be installed and nothing may block it."""
     data = catalog(source)
@@ -563,8 +568,9 @@ def turn_on(where, name, options=None, accept_experimental=False, source=None):
             raise ModuleError("the mod is not installed yet: palkit modules install")
         if module["experimental"] and not accept_experimental:
             raise ModuleError(f"'{name}' is experimental and needs your confirmation. Risk: {module['risk']}")
-        changes = _option_lines(module, options or {}, read_settings(where["folder"]))
-        _change_settings(where["folder"], {name: "on", **changes})
+        settings = read_settings(where["folder"])
+        changes = _option_lines(module, options or {}, settings)
+        _change_settings(where["folder"], {name: "on", **_left_by_palkit(settings, name), **changes})
         _set_enabled(where["folder"], True)
 
 
@@ -606,7 +612,10 @@ def turn_off(where, names=None):
             if not re.fullmatch(r"[a-z0-9-]+", name):
                 raise ModuleError(f"there is no module '{name}'")
         if chosen:
-            _change_settings(folder, {name: "off" for name in chosen})
+            changes = {name: "off" for name in chosen}
+            for name in chosen:
+                changes.update(_left_by_palkit(settings, name))
+            _change_settings(folder, changes)
         if names is None or not set(on) - set(chosen):
             _set_enabled(folder, False)
         return [name for name in chosen if name in on]

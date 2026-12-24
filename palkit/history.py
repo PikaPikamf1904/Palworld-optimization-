@@ -154,7 +154,8 @@ def context(facts, status):
             "mods": sorted(_text(name, 80) for name in _list(facts.get("other_mods")) if isinstance(name, str))[:60],
             "frame_limit": _frame_limit(settings), "on_battery": battery if isinstance(battery, bool) else None,
             "quality": quality(system.get("game_settings")), "upscaling": _upscaling(settings),
-            "vsync": {"true": True, "false": False}.get(settings.get("busevsync", "").lower())}
+            "vsync": {"true": True, "false": False}.get(settings.get("busevsync", "").lower()),
+            "live_changes": status.get("live_changes") is True}
 
 
 def record(result):
@@ -301,6 +302,8 @@ def differences(a, b):
         found.append("V-Sync was on for one and off for the other.")
     if "crash" in (a.get("ended"), b.get("ended")):
         found.append("The game crashed during one of them.")
+    if first.get("live_changes") or second.get("live_changes"):
+        found.append("palkit changed settings while one of them was recorded.")
     battery = first.get("on_battery"), second.get("on_battery")
     if None not in battery and battery[0] != battery[1]:
         found.append("One was on battery and the other plugged in.")

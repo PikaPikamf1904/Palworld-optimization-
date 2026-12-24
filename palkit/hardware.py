@@ -88,8 +88,9 @@ def target(kind, record=None):
         if held:
             return {"fps": held[-1], "measured": True, "why":
                     f"In the last recording 95 of 100 frames were fast enough for a steady {held[-1]} FPS."}
-        return {"fps": 30, "measured": True, "why": f"The last recording ran at about {median:.0f} FPS. 30 is the lowest "
-                "goal palkit offers, and it may be out of reach on this PC."}
+        why = "Its slower frames still took too long for a steady 30." if median >= 30 else \
+            "30 is the lowest goal palkit offers, and it may be out of reach on this PC."
+        return {"fps": 30, "measured": True, "why": f"The last recording ran at about {median:.0f} FPS. {why}"}
     if kind == "integrated":
         return {"fps": 30, "measured": False, "why": "A usual goal for integrated graphics. Not measured on this PC yet."}
     return {"fps": 60, "measured": False, "why": "A usual goal. Not measured on this PC yet."}

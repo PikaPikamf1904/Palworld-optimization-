@@ -55,6 +55,18 @@ def _row(metric, before, after):
     return row
 
 
+def unlike(before, after):
+    """Why no comparison of these two groups can say anything about a change, as sentences. Empty if nothing does."""
+    found = []
+    for key, text in (("scenario", "They show different situations"), ("game_build", "The game was updated in between"),
+                      ("hardware", "The hardware or graphics driver is not the same")):
+        seen = {str(value) for r in before + after
+                if (value := r.get(key) if key == "scenario" else (r.get("context") or {}).get(key)) or key == "scenario"}
+        if len(seen) > 1:
+            found.append(text + ", so palkit gives no verdict.")
+    return found
+
+
 def crashed(records):
     return sum(r.get("ended") == "crash" for r in records)
 
@@ -79,8 +91,12 @@ def compare(before, after, changed=()):
     deciding = {row["metric"]: row for row in rows if row["metric"] in DECIDING}
     worse = [r for r in deciding.values() if r["verdict"] == "worse"]
     better = [r for r in deciding.values() if r["verdict"] == "better"]
-    tested = min(len(before), len(after)) >= stats.MIN_RUNS
-    if worse and better:
+    tested = min(len(before), len(after)) >= stats.MIN_RUNS and any(r["sure"] == "tested" for r in deciding.values())
+    apart = unlike(before, after)
+    if apart:
+        verdict = "cannot-tell"
+        doubts = apart + doubts
+    elif worse and better:
         verdict = "cannot-tell"
         doubts.append("Some numbers got better and others worse: " + ", ".join(
             f"{r['label']} {r['verdict']}" for r in better + worse) + ".")
@@ -88,8 +104,11 @@ def compare(before, after, changed=()):
         verdict = "worse" if worse else "better"
     else:
         verdict = "no-difference" if tested else "cannot-tell"
-    sure = "none" if verdict == "cannot-tell" else "tested" if tested else "suggested"
-    if tested and len(better + worse) == 1 and (better + worse)[0]["p"] > 0.0125:
+    moved = better + worse
+    # A number can be missing in some recordings. The answer is only as sure as the numbers that it rests on.
+    sure = "none" if verdict == "cannot-tell" else \
+        "tested" if tested and (not moved or any(r["sure"] == "tested" for r in moved)) else "suggested"
+    if sure == "tested" and len(moved) == 1 and moved[0]["p"] > 0.0125:
         # Four deciding numbers are looked at, so one weak result among them is expected now and then.
         sure = "suggested"
         doubts.append("Only one of the four main numbers moved, and not strongly. That can be chance.")
@@ -120,5 +139,6 @@ def _on_purpose(text, changed):
     return "settings or Engine.ini changed" in text or "settings profile" in text or \
         ("resolution" in text and "resolution" in changed) or \
         ("upscaling" in text and "upscaling" in changed) or \
+        ("quality levels" in text and bool({"menu-quality", "textures"} & set(changed))) or \
         ("frame limit" in text and bool({"raise-limit", "set-limit"} & set(changed))) or \
         ("runtime modules" in text and any(str(c).startswith("module:") for c in changed))

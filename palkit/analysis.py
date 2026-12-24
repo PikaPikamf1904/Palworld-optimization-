@@ -137,6 +137,13 @@ def read_watch(path, limit=20_000):
     return result
 
 
+def _changed_live(live):
+    """Did palkit change settings during this recording? Read from the watcher's file, which a cut-off one has too."""
+    events = live.get("events")
+    return live.get("mode") == "adapt" and isinstance(events, list) and any(
+        isinstance(e, dict) and e.get("kind") in ("lower", "raise", "undo") for e in events)
+
+
 def load(folder):
     folder = locate(folder)
     times, frames, gpu = captures.frame_series(folder / "frames.csv")
@@ -145,6 +152,8 @@ def load(folder):
     meta = _json(folder / "meta.json")
     status = _json(folder / "status.json")
     facts = _json(folder / "facts.json") or ({"system": meta.get("system")} if meta else {})
+    if _changed_live(_json(folder / "live.json")):
+        status["live_changes"] = True
     offset = _number(status.get("frames_offset_s")) or 0
     if 0 < offset < 3600:  # MangoHud began later than palkit's own samples did.
         times = type(times)("d", (t + offset for t in times))

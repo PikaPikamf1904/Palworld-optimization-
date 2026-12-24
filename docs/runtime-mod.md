@@ -129,7 +129,7 @@ which calls nothing in the game. Values are the defaults (actor / priority, in m
 | `normal` | standing, walking, running | 3 / 5 |
 | `fast` | 14 m/s or more, held for some seconds | 4 / 10; from 28 m/s: 5 / 15 |
 | `recovery` | after a jump of 150 m or more, or 20 new map areas within 5 s: 20 s, then down in steps | 5 / 15, then 4 / 10 |
-| `transition` | another world appeared: 10 s | the game's |
+| new world | the runtime stops every module, so all goes back, and starts it again | the game's, then as above |
 | `unknown` | players there, but no position readable | the game's |
 
 - A speed is the middle value of the last 6 seconds of looks, with real time stamps. A late look, a new
@@ -153,7 +153,7 @@ It looks every 5 s. The rules are in `gc-policy.lua`, which calls nothing in the
 | `loading` | 20 new map areas within 6 s: for `calm-seconds` | the game's |
 | `pressure` | memory `high`, `critical`, `unknown`, or a measurement older than 120 s | the game's |
 | `recovery` | for `calm-seconds` after memory was short | the game's |
-| `transition` | another world appeared: 60 s | the game's |
+| new world | the runtime stops every module, so all goes back, and starts it again | the game's, then as above |
 
 - Memory `elevated` gives half the raise (45 s). With no `pressure` option at all, nothing measures
   memory and only the other rules apply.
@@ -176,6 +176,10 @@ The module sets **one a second**, so a set of changes is spread out. An option t
 that setting its old value back, and switching the module off gives all of them back. It has no default
 for anything: without options it changes nothing. If the game does not accept one value, the whole
 module stops and everything it changed goes back.
+
+palkit sends the time with its values (`set-at`) and repeats it every 45 seconds. The module gives back values
+that it has not heard about for **two minutes**, so nothing stays when palkit is closed by force. Values you
+write by hand have no `set-at` line and stay until you take them away.
 
 ## Console variables: who set a value matters
 

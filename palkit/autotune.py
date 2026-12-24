@@ -28,6 +28,7 @@ def _file():
     return profiles.USER / "tuning.json"
 
 
+CLOSE = 1.02  # A frame time within 2% of the goal meets it. That is less than two recordings differ by themselves.
 NUMBER, TEXT, SOME = (int, float), (str,), (str, type(None))
 PLAN = {"id": TEXT, "state": TEXT, "steps": (list,), "baseline": (list,), "before": (dict,), "game": (dict,),
         "target_fps": NUMBER, "priority": TEXT, "limit": SOME, "applied_at": SOME, "sha": TEXT, "explain": (list,),
@@ -126,10 +127,10 @@ def _by_hand():
 
 
 def usable(record):
-    """True if a recording can be a starting point: enough steady play."""
+    """True if a recording says something about the settings it began with: enough steady play, nothing changed in it."""
     metrics = record.get("metrics") or {}
     return (record.get("steady_s") or 0) >= 60 and bool(metrics.get("median_fps") and metrics.get("p95_ms")) \
-        and record.get("limit") != "not-gameplay"
+        and record.get("limit") != "not-gameplay" and not (record.get("context") or {}).get("live_changes")
 
 
 def _slim(record):
@@ -289,6 +290,8 @@ def propose(target_fps, priority="balanced", floor=None):
                             and r.get("scenario") == baseline[0].get("scenario") and not history.differences(baseline[0], r)]
     plan["baseline"] = [_slim(r) for r in same]
     limit, need = baseline[0]["limit"], _need(same, target)
+    if need <= CLOSE:
+        need = 1.0
     plan["limit"] = limit
     use, skipped, own = candidates(config, priority, game)
     plan["steps"], plan["explain"] = tuner.plan_steps(limit, need, target, priority, floor, use, game,
@@ -368,7 +371,7 @@ def apply_plan(plan_id):
     _save(data)
     try:
         profiles.apply(ini, items)
-    except (OSError, RuntimeError):
+    except (OSError, ValueError, RuntimeError):
         plan["state"], plan["applied_at"] = "proposed", None
         _save(data)
         raise
@@ -380,10 +383,15 @@ def _time():
 
 
 def _since(plan):
-    """Recordings made after the plan was applied, with the settings as they are now."""
+    """Recordings made after the plan was applied, with the settings as they are now.
+
+    Those of the same situation on the same PC and game version are preferred. If there are none, regress.compare
+    says why the others cannot be compared.
+    """
     sha = _now_sha()
-    return [r for r in history.records() if usable(r) and str(r.get("when") or "") > plan["applied_at"]
-            and r.get("context", {}).get("settings_sha") == sha][:MOST_RUNS]
+    found = [r for r in history.records() if usable(r) and str(r.get("when") or "") > plan["applied_at"]
+             and r.get("context", {}).get("settings_sha") == sha]
+    return ([r for r in found if not regress.unlike(plan["baseline"][:1], [r])] or found)[:MOST_RUNS]
 
 
 def evaluate():
@@ -399,7 +407,7 @@ def evaluate():
     if left:
         found["doubts"].insert(0, "Not done yet in the game's menu: " + "; ".join(left) + ".")
     if after:
-        found["target_met"] = _need(after, plan["target_fps"]) <= 1.0
+        found["target_met"] = _need(after, plan["target_fps"]) <= CLOSE
     if found["verdict"] == "worse" and len(made) > 1:
         found["suspects"] = _suspects(plan, made)
         found["doubts"].append("Several things changed together, so this does not show which one did it. To find out, undo, "

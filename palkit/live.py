@@ -163,8 +163,10 @@ class ModApplier:
     this belongs to already keeps other palkit windows out.
     """
 
+    REPEAT = 45  # Seconds. The module gives back values it has not heard about for two minutes.
+
     def __init__(self, where):
-        self.where, self.used = where, set()
+        self.where, self.used, self.sent = where, set(), 0.0
         self.why_not = self._blocked(where)
 
     @staticmethod
@@ -184,11 +186,19 @@ class ModApplier:
 
     def set(self, values):
         self.used |= set(values)
-        modules.set_options(self.where, MODULE, dict(values))
+        self.sent = time.time()
+        modules.set_options(self.where, MODULE, {**values, "set-at": round(self.sent)})
+
+    def refresh(self):
+        """Say that palkit is still there. The module gives everything back two minutes after the last word, so
+        that nothing stays when palkit is killed or the PC goes off."""
+        if self.used and time.time() - self.sent >= self.REPEAT:
+            self.sent = time.time()
+            modules.set_options(self.where, MODULE, {"set-at": round(self.sent)})
 
     def close(self):
         if self.used:  # Without its options the module puts the game's own values back.
-            modules.set_options(self.where, MODULE, dict.fromkeys(self.used))
+            modules.set_options(self.where, MODULE, dict.fromkeys((*self.used, "set-at")))
 
 
 class MemoryNews:
@@ -255,6 +265,8 @@ class Live:
         state = self.monitor.add(now, sample).get("state", "unknown") if self.monitor else "unknown"
         if self.news:
             self.news.tell(now, state)
+        if self.applier:
+            self.applier.refresh()
         if now >= self.next:
             self.next = now + EVERY
             window = self.windows.window(now, self.status.get("state", "recording") == "recording", state)

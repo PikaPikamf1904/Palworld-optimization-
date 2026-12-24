@@ -239,6 +239,12 @@ def leftovers(home=None):
             "set_aside": sorted(p.name for p in home.parent.glob("SaveGames.before-restore-*"))}
 
 
+def _leads_away(folder):
+    """True for a folder that is really somewhere else. A Windows junction is one, and is_symlink() does not see it."""
+    there, here = os.path.realpath(folder), os.path.join(os.path.realpath(folder.parent), folder.name)
+    return folder.exists() and os.path.normcase(there) != os.path.normcase(here)
+
+
 def restore(name, confirmed=False, target=None, home=None):
     """Put a backup in the place of the current saves. Returns {"restored", "set_aside", "notes"}.
 
@@ -256,7 +262,7 @@ def restore(name, confirmed=False, target=None, home=None):
     if _links(folder):
         raise BackupError("this backup holds a link to somewhere else, so it is not used")
     home = Path(home) if home else _home()
-    if home.is_symlink() or _links(home):
+    if home.is_symlink() or _leads_away(home) or _links(home):
         raise BackupError("your saves use a link to another place. palkit does not follow it when writing. Copy the files "
                           f"back by hand from {folder}")
     size = sum((folder / file).stat().st_size for file in wanted)

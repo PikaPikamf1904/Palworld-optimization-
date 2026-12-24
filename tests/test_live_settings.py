@@ -22,7 +22,7 @@ class AgreeTest(unittest.TestCase):
 
     def test_every_step_of_the_tuner_is_an_option_of_the_module(self):
         module = next(m for m in modules.catalog()["modules"] if m["id"] == live.MODULE)
-        self.assertEqual(set(module["options"]), {name for name, *_ in ROWS})
+        self.assertEqual(set(module["options"]) - {"set-at"}, {name for name, *_ in ROWS})
         config = profiles.load_config(custom=False)
         epic = {item["preset"]["key"]: "3" for item in config["settings"] if "preset" in item}
         candidates = profiles.resolve(config, "potato")
@@ -56,6 +56,22 @@ game.run(20) game.result("off", now())
                                    "again": "0.0 1.0", "off": "5.0 1.0"})
         self.assertEqual(self.states(events, "live-settings"), ["on", "off"])  # Never restarted in between.
         self.assertEqual(len(self.of(events, "action", "live-settings")), 5)
+
+    def test_old_values_of_palkit_are_given_back_and_ones_by_hand_stay(self):
+        scenario = 'game.cvars["r.BloomQuality"] = 5.0 local function at(s) return string.format("%d", os.time() + s) end\n' + r"""
+local function try(name, line)
+    game.settings("format=1\nlive-settings=on\nlive-settings.bloom=0\n" .. line) game.run(20)
+    game.result(name, tostring(game.cvars["r.BloomQuality"]))
+end
+game.settings("format=1\nlive-settings=on\n") game.start() game.run(60)
+try("fresh", "live-settings.set-at=" .. at(-5) .. "\n")
+try("old", "live-settings.set-at=" .. at(-600) .. "\n")
+try("again", "live-settings.set-at=" .. at(0) .. "\n")
+try("clock-jumped", "live-settings.set-at=" .. at(9999) .. "\n")
+try("hand", "")
+"""
+        _, results, _ = self.play(scenario)
+        self.assertEqual(results, {"fresh": "0.0", "old": "5.0", "again": "0.0", "clock-jumped": "5.0", "hand": "0.0"})
 
     def test_a_value_out_of_range_never_reaches_the_game(self):
         scenario = 'game.cvars["r.BloomQuality"] = 5.0\n' + runtime.settings("live-settings=on", "live-settings.bloom=99") + r"""
