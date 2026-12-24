@@ -42,6 +42,7 @@ def more(menu):
         Item("Troubleshoot", "What is installed, what failed, what to try", ["troubleshoot"]),
         Item("Copy my saves to a safe place", "", ["backup-saves"]),
         Item("Uninstall palkit", "Undo everything outside this folder", uninstall),
+        Item("Open palkit's window", "The same jobs on larger pages, in your browser", ["window"]),
     ])
 
 
@@ -167,7 +168,7 @@ class Menu:
 
     def do(self, command):
         """Run a command. With windows in use, its output is also shown in one."""
-        if not self.front.windows:
+        if not self.front.windows or command == ["window"]:  # The window shows its own results.
             self.run_command(command)
             return
         out, err = _Copy(sys.stdout), _Copy(sys.stderr)
