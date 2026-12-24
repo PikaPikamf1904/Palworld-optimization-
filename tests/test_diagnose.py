@@ -163,7 +163,7 @@ class Run(Temp):
         self.assertTrue(capture.stopped)
         self.assertEqual(result["findings"][0]["id"], "graphics")
         with zipfile.ZipFile(next(self.dir.glob("palkit-bundle-diagnose-*.zip"))) as archive:
-            names = [n.rsplit("/", 1)[1] for n in archive.namelist()]
+            names = [n.rsplit("/", 1)[-1] for n in archive.namelist()]
         for name in ("facts.json", "frames.csv", "watch.csv", "report.html", "report.md", "status.json"):
             self.assertIn(name, names)
         self.assertIn("The one thing to do next", out)
