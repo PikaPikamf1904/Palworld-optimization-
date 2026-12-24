@@ -96,7 +96,7 @@ class Served(Temp):
         return f"{self.server.cookie}={self.server.session}"
 
     def post(self, name, args=None, **changed):
-        headers = {"Cookie": self.cookie(), "Origin": self.origin, "X_Palkit_Token": self.server.session,
+        headers = {"Cookie": self.cookie(), "Origin": self.origin, "X_Palkit_Token": self.server.token,
                    "Content_Type": "application/json", **changed}
         headers = {k: v for k, v in headers.items() if v is not None}
         status, _, body = self.request("POST", f"/api/{name}", json.dumps(args or {}), **headers)
@@ -117,7 +117,8 @@ class Door(Served):
         path = f"/?k={self.server.launch}"
         status, headers, body = self.request("GET", path)
         self.assertEqual(status, 200)
-        self.assertIn(self.server.session.encode(), body)
+        self.assertIn(self.server.token.encode(), body)
+        self.assertNotIn(self.server.session.encode(), body)  # The cookie goes to every port of this PC.
         cookie = headers["Set-Cookie"]
         for word in ("HttpOnly", "SameSite=Strict"):
             self.assertIn(word, cookie)
@@ -166,7 +167,7 @@ class Door(Served):
         self.assertNotIn("allow-same-origin", headers["Content-Security-Policy"])
 
     def test_bad_requests(self):
-        headers = {"Cookie": self.cookie(), "Origin": self.origin, "X_Palkit_Token": self.server.session}
+        headers = {"Cookie": self.cookie(), "Origin": self.origin, "X_Palkit_Token": self.server.token}
         for body, kind, wanted in (("[1]", "application/json", 400), ("{", "application/json", 400),
                                    ("{}", "text/plain", 415), ("x" * (webui.MOST_BODY + 1), "application/json", 413)):
             status = self.request("POST", "/api/overview", body, Content_Type=kind, **headers)[0]

@@ -208,7 +208,7 @@ class OtherFindings(Temp):
         low = mods(inventory={"loader": "ue4ss", "loader_files": [{"name": "dwmapi.dll"}]})
         self.assertEqual(low["confidence"], "low")
         # The package is sent before anything is moved.
-        self.assertLess(low["action"].index("send the zip"), low["action"].index("move dwmapi.dll"))
+        self.assertLess(low["action"].index("send the zip"), low["action"].index("set the loader aside"))
         crashed = mods(inventory={"loader": "ue4ss"}, crashes={"total": 3, "read": 3, "mod_loader_in_stack": 3,
                                                               "by_day": {"2026-12-01": 3}, "by_kind": {"x": 3}})
         self.assertEqual(crashed["confidence"], "medium")

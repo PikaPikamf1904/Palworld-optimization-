@@ -367,7 +367,7 @@ def cmd_diagnose(args):
         print(f"{watcher.note} palkit recommends instead.")
     if not checks.may_capture():
         print("Recording frames needs administrator rights. Windows asks now; the diagnosis goes on in the new window.")
-        if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd", subprocess.list2cmdline(diagnose_words(args))):
+        if ui.run_as_admin(recorder.ROOT / "Start-Here.cmd", ui.batch_words(diagnose_words(args))):
             sys.exit(0)
     with system.only_one():  # Not around the lines above: the new window needs the lock.
         diagnose.run(args.minutes, not args.no_launch, args.key, not args.no_open, mode=mode, collectors=collectors,
@@ -424,8 +424,8 @@ def cmd_troubleshoot(args):
                   f"{log['error_lines']} error lines")
         if inventory["loader"] != "none":
             print("Delete nothing yet. If you did not install a mod loader: first run palkit bundle and send the zip. "
-                  "Then close the game, move dwmapi.dll from Pal\\Binaries\\Win64 to your Desktop, and test again. "
-                  "Moving it back undoes this.")
+                  "Then close the game, run palkit set-aside to move the loader out of the way, and test again. "
+                  "palkit put-back undoes this.")
     else:
         print("\nPalworld was not found, so its mods were not looked at.")
     print("\nCrashes and unexpected stops\n" + crashes.to_text(crashes.analyse(game=game)))
@@ -723,6 +723,8 @@ def main(argv=None):
         changes_settings = args.function in (cmd_apply, cmd_remove, cmd_restore, cmd_uninstall, cmd_modules, cmd_session,
                                              tuning.cmd_tune, tuning.cmd_saves,
                                              cmd_set_aside, cmd_put_back)
+        if args.command == "modules" and args.action == "off":
+            changes_settings = False  # Off must work at any time, also while a recording holds the lock.
         with system.only_one() if changes_settings else contextlib.nullcontext():
             args.function(args)
     except (KeyboardInterrupt, EOFError):

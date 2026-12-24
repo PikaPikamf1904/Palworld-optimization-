@@ -493,6 +493,9 @@ def _palworld_options(text):
     return None
 
 
+PRIVATE_FLAG = re.compile(r"(?i)pass|pwd|key|token|secret|auth|login|user|name|pin\b")
+
+
 def safe_launch_options(text):
     """Keep flags and known words; hide every other value."""
     number = r"-?\d{1,6}(\.\d{1,4})?|true|false|on|off"
@@ -503,12 +506,14 @@ def safe_launch_options(text):
         if plain.lower() in ("%command%", "mangohud", "gamemoderun", "gamescope", "--"):
             kept.append(plain)
         elif re.fullmatch(r"--?[A-Za-z][A-Za-z0-9_.-]{0,40}", name):
-            kept.append(plain if not equals or re.fullmatch(number, value, re.I) else f"{name}=(hidden)")
-            after_flag = not equals
+            private = re.search(PRIVATE_FLAG, name)
+            kept.append(plain if not equals or (not private and re.fullmatch(number, value, re.I)) else f"{name}=(hidden)")
+            after_flag = not equals and not private
             continue
         elif equals and re.fullmatch(r"[A-Z][A-Z0-9_]{1,40}", name):
             known = name == "WINEDLLOVERRIDES" and re.fullmatch(r"[A-Za-z0-9_,=;.]{1,120}", value)
-            kept.append(plain if known or re.fullmatch(number, value, re.I) else f"{name}=(hidden)")
+            shown = known or (not re.search(PRIVATE_FLAG, name) and re.fullmatch(number, value, re.I))
+            kept.append(plain if shown else f"{name}=(hidden)")
         elif after_flag and re.fullmatch(number, plain, re.I):
             kept.append(plain)
         else:

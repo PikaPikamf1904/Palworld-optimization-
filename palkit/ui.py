@@ -4,6 +4,7 @@ import atexit
 import io
 import math
 import os
+import re
 import select
 import shutil
 import signal
@@ -118,6 +119,15 @@ def batch_arguments(path, arguments=""):
     """What cmd.exe must be given to start a .cmd file in a folder with any name. Without /s and the outer pair
     of quotes, cmd takes the path's own quotes away when it holds & or ( ), as folders of downloads often do."""
     return f'/d /s /c ""{path}" {arguments}"'
+
+
+def batch_words(words):
+    """Arguments for a .cmd file. cmd.exe reads & | < > ^ % and ! as commands of its own, whatever quotes stand around
+    them later, so a word with one of them is refused."""
+    for word in words:
+        if re.search(r'["%&|<>^!\x00-\x1f]', word):
+            raise ValueError(f"'{word}' holds a character that Windows' command window would act on. Rename it first")
+    return " ".join(word if re.fullmatch(r"[\w.,:=+-]+", word) else f'"{word}"' for word in words)
 
 
 def run_as_admin(path, arguments=None):

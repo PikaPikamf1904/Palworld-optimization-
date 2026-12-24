@@ -36,7 +36,7 @@ There is no public download yet. To build the packages yourself, see [Developmen
 | **Live watch** | Names the limit while you play, and what to change next time | Ready to use, not yet tried with the game |
 | **Crashes and mods** | Groups crash reports, lists mod loaders and mods, and moves one aside for a test without deleting it | Ready to use |
 | **Save copies** | Copies saves, checks each copy, restores one after you confirm it | Ready to use |
-| **Benchmarks** | Repeated runs in mixed order with a statistical test. The only part that can call a change "proven". | Ready to use |
+| **Benchmarks** | Repeated runs in mixed order with a test for chance. The strictest comparison palkit has. | Ready to use |
 | **Modules in the game** | A UE4SS mod that can change settings while playing | [Experimental](docs/runtime-mod.md), off by default. Refuses to change anything in a player's game until that exact version was tested. |
 
 ![A plan on the Optimize page](docs/images/optimize.png)

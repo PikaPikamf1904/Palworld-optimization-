@@ -226,10 +226,13 @@ class MemoryNews:
         if self.why_not or (state == self.state and now - self.at < self.REPEAT):
             return
         self.state, self.at = state, now
-        modules.set_options(self.where, "gc-pacing", {"pressure": state})
+        try:
+            modules.set_options(self.where, "gc-pacing", {"pressure": state})
+        except modules.ModuleError as error:  # Turned off while playing. Then there is nobody to tell.
+            self.why_not = str(error)
 
     def close(self):
-        if self.state is not None:
+        if self.state is not None and not self.why_not:
             modules.set_options(self.where, "gc-pacing", {"pressure": None})
 
 

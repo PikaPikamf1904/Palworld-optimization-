@@ -621,7 +621,14 @@ def turn_off(where, names=None):
             changes = {name: "off" for name in chosen}
             for name in chosen:
                 changes.update(_left_by_palkit(settings, name))
-            _change_settings(folder, changes)
+            for _ in range(3):  # This does not wait for palkit's lock, so a recording may write the file just now.
+                _change_settings(folder, changes)
+                if not on:
+                    break
+                time.sleep(0.05)
+                now = read_settings(folder)
+                if not any(now.get(name) == "on" for name in chosen):
+                    break
         if names is None or not set(on) - set(chosen):
             _set_enabled(folder, False)
         return [name for name in chosen if name in on]

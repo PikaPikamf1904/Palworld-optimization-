@@ -415,6 +415,13 @@ def evaluate():
     found = regress.compare(plan["baseline"], after, made)
     if not after:
         found["doubts"] = [_none_yet(plan)]
+    applied = _applied()
+    gone = [s["title"] for s in plan["steps"] if s["kind"] == "setting"
+            and not (s["cvar"] in applied and profiles._same(applied[s["cvar"]], str(s["value"])))]
+    if gone:
+        found.update(verdict="cannot-tell", sure="none", advice="repeat")
+        found["doubts"].insert(0, "No longer in Engine.ini as planned: " + "; ".join(gone) + ". So the recordings do not show "
+                               "this plan. Choose Undo to end it, then ask for a new one.")
     left = [s["title"] for s in _shown(plan, game)["steps"] if s["kind"] == "in-game" and s["done"] is False]
     if left:
         found["doubts"].insert(0, "Not done yet in the game's menu: " + "; ".join(left) + ".")

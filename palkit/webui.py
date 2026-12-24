@@ -19,6 +19,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socketserver
 import subprocess
@@ -96,7 +97,7 @@ def _spawn(words, log):
     """Start `palkit <words>` on its own, so that it goes on when this window is closed."""
     env = dict(os.environ, PYTHONPATH=str(recorder.ROOT), PYTHONUNBUFFERED="1")
     if os.name == "nt":  # Its own console, which the player sees. The .cmd keeps it open after an error.
-        arguments = ui.batch_arguments(recorder.ROOT / "Start-Here.cmd", subprocess.list2cmdline(words))
+        arguments = ui.batch_arguments(recorder.ROOT / "Start-Here.cmd", ui.batch_words(words))
         return subprocess.Popen(f'"{ui.command_shell()}" {arguments}', cwd=recorder.ROOT, env=env,
                                 creationflags=subprocess.CREATE_NEW_CONSOLE)
     command = [sys.executable, "-m", "palkit", *words]
@@ -299,7 +300,7 @@ class Api:
         log = Path(tempfile.gettempdir()) / f"palkit-diagnose-{ticket}.log"
         job = {"ticket": ticket, "started": time.time(), "process": None, "log": None}
         if _needs_admin():
-            if not self.admin(recorder.ROOT / "Start-Here.cmd", subprocess.list2cmdline(words)):
+            if not self.admin(recorder.ROOT / "Start-Here.cmd", ui.batch_words(words)):
                 raise RuntimeError("Windows did not give the permission that recording needs. Nothing was started")
         else:
             job.update(process=self.spawn(words, log), log=None if system.IS_WINDOWS else log)
@@ -448,8 +449,8 @@ class Api:
         else:
             raise ValueError("unknown kind of test")
         if not system.IS_WINDOWS:  # A benchmark asks for key presses, so it needs a terminal the player sees.
-            return {"command": "./palkit.sh " + " ".join(words)}
-        if not self.admin(recorder.ROOT / "Start-Here.cmd", subprocess.list2cmdline(words)):
+            return {"command": shlex.join(["./palkit.sh", *words])}
+        if not self.admin(recorder.ROOT / "Start-Here.cmd", ui.batch_words(words)):
             raise RuntimeError("Windows did not give the permission that recording needs. Nothing was started")
         return {"started": True}
 
@@ -642,9 +643,9 @@ ACTIONS = {name: (getattr(Api, name), holds) for holds, names in (
           "compare", "delete_preview", "export_preview", "open_folder", "troubleshoot", "pc_check", "backup_check",
           "backup_old", "settings", "close")),
     ("one", ("diagnose_start", "diagnose_stop", "diagnose_forget", "session_start", "reanalyse", "export_zip",
-             "problem_save", "settings_save", "uninstall")),
+             "problem_save", "settings_save", "uninstall", "module_off")),  # Off must work during a recording too.
     ("lock", ("propose", "apply_plan", "evaluate", "keep", "undo", "apply_profile", "restore", "save_custom",
-              "delete_custom", "import_custom", "module_install", "module_remove", "module_on", "module_off",
+              "delete_custom", "import_custom", "module_install", "module_remove", "module_on",
               "delete_recordings", "set_aside", "put_back", "backup_make", "backup_label", "backup_restore",
               "backup_delete")),
 ) for name in names}
@@ -661,7 +662,9 @@ class Server(ThreadingHTTPServer):
         self.api = api
         self.host = f"127.0.0.1:{self.server_address[1]}"
         self.launch = secrets.token_urlsafe(32)  # In the address the browser is started with. Works once.
-        self.session = secrets.token_urlsafe(32)  # In the cookie and the page from then on.
+        # A browser sends a cookie to every port of this PC, so the page's secret for changes is another one.
+        self.session = secrets.token_urlsafe(32)  # In the cookie.
+        self.token = secrets.token_urlsafe(32)  # In the page, and with every request that it makes.
         self.cookie = f"palkit_{self.server_address[1]}"
         self.seen, self.bye, self.connected = time.monotonic(), None, False
         self.first = threading.Lock()
@@ -745,7 +748,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse(403, "this address was already used or is not right. Start palkit again")
         self._heard()
         if path == "/":
-            page = (WEB / "index.html").read_text(encoding="utf-8").replace("{{token}}", server.session)
+            page = (WEB / "index.html").read_text(encoding="utf-8").replace("{{token}}", server.token)
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", cookie=cookie)
         if path in STATIC:
             name, kind = STATIC[path]
@@ -770,7 +773,7 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         token = self.headers.get("X-Palkit-Token", "")
         if not (self._from_here() and self.headers.get("Origin") and self._cookie_ok()
-                and hmac.compare_digest(token.encode("utf-8", "replace"), server.session.encode())):
+                and hmac.compare_digest(token.encode("utf-8", "replace"), server.token.encode())):
             return self._refuse(403, "not from this window")
         found = re.fullmatch(r"/api/([a-z_]{1,30})", self.path)
         if not found:

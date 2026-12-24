@@ -9,6 +9,7 @@ import json
 import math
 import re
 import shutil
+import time
 from pathlib import Path
 
 from . import __version__, recorder
@@ -348,9 +349,15 @@ def old_recordings(keep=20, protect=()):
 
 
 def _busy(folder):
-    """True while a recording may still be going on, or could still be read into a report."""
-    state = str((_read(folder / "status.json", 4_000_000) or {}).get("state", ""))
-    return state in ("preparing", "waiting for the game", "waiting for play", "recording")
+    """True while a recording may still be going on. One that has shown no sign of life for an hour was cut off."""
+    status = _read(folder / "status.json", 4_000_000) or {}
+    beat, state = _number(status.get("heartbeat")), str(status.get("state", ""))
+    if beat is None:
+        try:
+            beat = (folder / "status.json").stat().st_mtime
+        except OSError:
+            beat = time.time()
+    return abs(time.time() - beat) < 3600 and state in ("preparing", "waiting for the game", "waiting for play", "recording")
 
 
 def delete(names, protect=()):

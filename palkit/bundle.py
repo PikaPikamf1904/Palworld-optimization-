@@ -2,6 +2,7 @@
 
 import datetime
 import getpass
+import ipaddress
 import json
 import os
 import platform
@@ -14,6 +15,16 @@ from . import checks, crashes, facts, recorder, system
 ALLOWED = (".csv", ".json", ".jsonl", ".md", ".txt", ".html")
 
 
+def _hide_ipv6(found):
+    """"(address)" for an address, the text itself for a time of day or a name like Class::Method."""
+    text = found.group()
+    try:
+        ipaddress.IPv6Address(text.partition("%")[0])
+    except ValueError:
+        return text
+    return "(address)" if any(c.isdigit() for c in text) else text
+
+
 def scrub(text):
     """Remove the account and PC name, Steam ids, mail and network addresses, and names in home paths."""
     home = str(Path.home())
@@ -23,6 +34,8 @@ def scrub(text):
     # Account folders of Steam and world or player ids of Palworld.
     text = re.sub(r"(?i)(userdata[\\/]{1,2})\d+", r"\1(id)", text)
     text = re.sub(r"(?<![0-9A-Fa-f])[0-9A-F]{32}(?![0-9A-Fa-f])", "(id)", text)
+    text = re.sub(r"(?i)(?<![\w:-])[0-9A-F]{2}([:-])(?:[0-9A-F]{2}\1){4}[0-9A-F]{2}(?![\w:-])", "(address)", text)
+    text = re.sub(r"(?i)(?<![\w:.])(?:[0-9A-F]{0,4}:){2,7}[0-9A-F]{0,4}(?:%\w+)?(?![\w:])", _hide_ipv6, text)
     # Four numbers are more often an address than a version, so rather hide too much.
     # Driver and file versions also have four numbers; palkit writes the word before them.
     text = re.sub(r"(?<![\w.])(?<!driver )(?<!version )\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?!\w|\.\d)", "(address)", text)
@@ -36,6 +49,7 @@ def scrub(text):
             text = re.sub(rf"(?<![\w]){re.escape(name)}(?![\w])", "(name)", text, flags=re.I)
     # A folder on another drive can carry a name too. The last part stays, so the file is still known.
     # (Home folders are handled above: only the name in them is replaced.)
+    text = re.sub(r"(?<![\w\\).:%}\]-])\\{2,4}(?![\\?.])(?:[^\\/:*?\"'<>|\r\n]+\\{1,2})+", "(folder)/", text)  # On another PC.
     text = re.sub(r"(?i)(?<![A-Za-z])[A-Z]:(?!(?:\\{1,2}|/)Users\b)(?:\\{1,2}|/)(?:[^\\/:*?\"'<>|\r\n]+(?:\\{1,2}|/))+",
                   "(folder)/", text)
     return re.sub(r"(?<![\w.)])/(?:mnt|media|run/media|var/mnt)/(?:[^/\\:*?\"'<>|\r\n]+/)+", "(folder)/", text)

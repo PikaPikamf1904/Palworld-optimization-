@@ -714,8 +714,8 @@ def _mod_findings(view):
     else:
         # docs/yoga-7i-results.md: record what is there before anything is moved.
         action = ("Delete nothing yet. First send the zip palkit made: it lists these files. Then, if you did not "
-                  "install a mod loader on purpose, close the game, move dwmapi.dll from Pal\\Binaries\\Win64 to "
-                  "your Desktop, and test again. Moving it back undoes this.")
+                  "install a mod loader on purpose, close the game, set the loader aside under Troubleshoot (or "
+                  "with palkit set-aside), and test again. Put back undoes this.")
     return [_finding("mod-conflict", "medium" if in_stack or runtime["failed"] else "low",
                      "A mod loader or mod is in the game", evidence,
                      ["The files may be left over and load nothing.", "The problem may be in the game, driver or save."],

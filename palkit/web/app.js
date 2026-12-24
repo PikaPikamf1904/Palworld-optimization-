@@ -929,7 +929,8 @@
   function frame() {
     var pads = Array.prototype.filter.call(navigator.getGamepads ? navigator.getGamepads() : [], Boolean);
     if (!pads.length) { running = false; return; }
-    var now = Date.now(), down = {};
+    // The browser reports the controller also while the game is in front. Only a window in use may act on it.
+    var now = Date.now(), down = {}, here = document.hasFocus();
     pads.forEach(function (pad) {
       pad.buttons.forEach(function (b, i) { if (b.pressed) { down[i] = true; } });
       if (pad.axes[1] < -0.6) { down[12] = true; }
@@ -939,8 +940,8 @@
     });
     Object.keys(down).forEach(function (i) {
       var n = Number(i);
-      if (!(n in held)) { held[n] = now + 400; press(n); }
-      else if (n >= 12 && now > held[n]) { held[n] = now + 150; press(n); }  // Holding a direction repeats it.
+      if (!(n in held)) { held[n] = now + 400; if (here) { press(n); } }
+      else if (here && n >= 12 && now > held[n]) { held[n] = now + 150; press(n); }  // Holding a direction repeats it.
     });
     Object.keys(held).forEach(function (i) { if (!down[i]) { delete held[i]; } });
     requestAnimationFrame(frame);

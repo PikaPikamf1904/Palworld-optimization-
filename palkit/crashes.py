@@ -61,6 +61,7 @@ TEXTS = (  # What the error message or the last lines of a log say.
 MOD_MODULES = re.compile(r"(?i)^(ue4ss|palkit\w*|xinput1_3)$")  # dwmapi is left out: Windows has its own.
 BAD_LINE = re.compile(r"(?i)fatal error|\bError:|Unhandled Exception|DXGI_ERROR|ran out of memory|Assertion failed")
 TOP_CALLS = 5
+END = 40  # Lines. An error further from the end of a log was survived, so it did not stop the game.
 
 
 def _tag(text, name, size=300):
@@ -144,7 +145,7 @@ def read_log(path):
     except OSError:
         return None
     lines = [line for line in text.splitlines() if line.strip()]
-    bad = [line for line in lines[-400:] if BAD_LINE.search(line)]
+    bad = [line for line in lines[-END:] if BAD_LINE.search(line)]
     problem = next((kind for kind, pattern in TEXTS if any(re.search(pattern, line, re.I) for line in bad)), None)
     return {"time": stamp, "closed": any("log file closed" in line.lower() for line in lines[-20:]),
             "kind": problem, "line": _clean(bad[-1]) if bad else ""}
