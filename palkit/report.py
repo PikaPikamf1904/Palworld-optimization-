@@ -162,23 +162,38 @@ def _mean(group, key):
     return statistics.fmean(values) if values else None
 
 
+def main_limit(gpu, cap):
+    """What sets the frame rate: "graphics", "cap", "processor", "mixed", or None without graphics data.
+
+    A saturated graphics chip is checked first: it can give frames as even as a frame limit does.
+    """
+    if gpu and gpu >= 90:
+        return "graphics"
+    if cap:
+        return "cap"
+    if not gpu:
+        return None
+    return "processor" if gpu < 75 else "mixed"
+
+
 def limits(group):
     """Plain sentences on what holds these runs back. Rules of thumb that say what to test first, not proof."""
     found = []
     caps = [run["cap"] for run in group if run["cap"]]
     # Time the GPU works per frame says more than its load, which some drivers report oddly.
     gpu = _mean(group, "gpu_busy_pct") or _mean(group, "gpu_pct")
-    if gpu and gpu >= 90:  # Checked first: a chip at its limit can give frames as even as a frame limit does.
+    kind = main_limit(gpu, caps[0] if caps else None)
+    if kind == "graphics":
         found.append(f"The graphics chip: it is busy {gpu:.0f}% of the time. Test a lower resolution, upscaling, "
                      "or the low-end profile first.")
         if caps:
             found.append(f"Frames came at an even {caps[0]} FPS. If V-Sync or a frame limit is on, turn it off and look again.")
-    elif caps:
+    elif kind == "cap":
         found.append(f"A frame limit of {caps[0]} FPS. Turn it off to see what the PC can do.")
-    elif gpu and gpu < 75:
+    elif kind == "processor":
         found.append(f"Probably the processor: the graphics chip is busy only {gpu:.0f}% of the time. Lower graphics "
                      "will help little. Test vanilla-plus, or a place with fewer Pals.")
-    elif gpu:
+    elif kind == "mixed":
         found.append(f"No single part: the graphics chip is busy {gpu:.0f}% of the time.")
     free = [run["resources"]["ram_available_gb_min"] for run in group if "ram_available_gb_min" in run["resources"]]
     if free and min(free) < 1.5:
