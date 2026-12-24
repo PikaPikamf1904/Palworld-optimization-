@@ -1,0 +1,14 @@
+{
+  "pristine": "/home/pal/A",
+  "work": "/home/pal",
+  "user": "pal",
+  "cpus": [2, 3],
+  "ready_timeout": 150,
+  "args": ["-enable-gamedata-api"],
+  "world": {"level": "${PALWORLDS}/v0.3.2/Level-1.sav", "players": []},
+  "arms": {
+    "baseline": {"description": "shipped settings"},
+    "legacy-flags": {"args": ["-useperfthreads", "-NoAsyncLoadingThread", "-UseMultithreadForDS"]},
+    "wp-gather-on-game-thread": {"cvars": {"wp.Runtime.AsyncWorldPartitionSpatialHashStreaming": "0"}}
+  }
+}

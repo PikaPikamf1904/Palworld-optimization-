@@ -1,0 +1,12 @@
+__pycache__/
+/results/
+/tools/PresentMon*
+/mangohud-logs/
+/mangohud.conf
+/server.csv
+PalAmmo-*.txt
+AmmoTest-*
+/dist/
+/save-backups/
+/my-settings/
+palkit-bundle-*.zip

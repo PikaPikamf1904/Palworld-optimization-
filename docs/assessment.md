@@ -6,6 +6,8 @@ Evidence labels: **Runtime** (observed on the dedicated server running in a Linu
 
 No client was run. There are no client FPS results in this document.
 
+> **Corrected 2026-12-23.** The first version said foliage time slicing was off and ranked it first. That was wrong: it read the compiled default, but the game's own configuration turns the setting **on**. Sections 5, 9 and 12 are updated from live values.
+
 ## 1. Feasibility
 
 **Verdict: feasible, but the size of the gain is unknown until a client is profiled.**
@@ -82,18 +84,20 @@ Measured or read from v1.1.1 (server build; the client may ship different values
 | `pal.ObjectCollector.UseSpatialGrid` | on | Runtime |
 | `pal.StepUpUpSweepShrink.*` (4) | on | Runtime |
 | `pal.AsyncMovement` | 2 | Runtime |
-| `pal.NavSharedCollisionData` | on | Static |
-| `pal.MapObjectManagerOptimizeCollect.Enabled` | on | Static |
+| `pal.NavSharedCollisionData` | on | Runtime |
+| `pal.MapObjectManagerOptimizeCollect.Enabled` | on, forced by code | Runtime |
 | `pal.BuildObjectPhysicsBudget.Enabled` | on | Static |
-| `pal.Foliage.RegisterInstances.TimeSlicing` | **off** | Static |
-| `pal.Foliage.UpdateCullDistanceOnRegister` | **off** | Static |
-| `pal.SignificanceManager.EnableSort` | **off** | Static |
+| `pal.Foliage.RegisterInstances.TimeSlicing` | on | Runtime |
+| `pal.Foliage.UpdateCullDistanceOnRegister` | on | Runtime |
+| `pal.SignificanceManager.EnableSort` | off | Runtime |
+| `s.LevelStreamingActorsUpdateTimeLimit` | 5 ms | Runtime |
+| `s.PriorityAsyncLoadingExtraTime` | 15 ms | Runtime |
 
-Override test (Runtime): `Engine.ini` changed `pal.ObjectCollector.UseSpatialGrid` and `pal.PhysicsActiveDropItemMaxNum.Override`. It did **not** change `pal.AsyncMovement`, which stayed at 2. Every override must be read back, not assumed.
+Override test (Runtime): of 61 settings, 57 accepted a value from `[SystemSettings]` in `Engine.ini`. The game's own values won for the two foliage settings and `pal.AsyncMovement`, but all three accepted a value from `[ConsoleVariables]`. Only `pal.MapObjectManagerOptimizeCollect.Enabled` could not be changed. Profiles therefore use `[ConsoleVariables]`.
 
 | Rank | Opportunity | Goal | Evidence | Risk | Next check |
 |---|---|---|---|---|---|
-| 1 | Foliage registration time slicing | Traversal stutter | Developer-built and off; without it all pending instances are added at once (Static) | Foliage may appear slightly later | Client A/B on a fixed route |
+| 1 | Smaller per-frame streaming budgets | Traversal stutter | Up to 5 ms for adding actors, plus 15 ms for urgent loading, may land in one frame (Runtime values; the link to stutter is a Hypothesis) | Objects may appear slightly later | Client A/B on a fixed route |
 | 2 | Remove outdated server launch flags | Server FPS | Official docs say leaving `-useperfthreads -NoAsyncLoadingThread -UseMultithreadForDS` unset may improve v1.0+ performance | Very low | Server A/B under real load |
 | 3 | Shader compilation (`r.PSOPrecaching` exists in the binary) | First-visit stutter | Hypothesis; usefulness under DX11 unproven | Low | Compare cold and warm shader cache |
 | 4 | Garbage collection pacing | 1% and 0.1% lows | Hypothesis | Medium: memory growth | Match hitches to GC in a trace |
@@ -114,6 +118,7 @@ What is known:
 - **Base defense structures use no ammo since v1.0.** This is intended (Official, 2026-07-10).
 - Two display or sync bugs were fixed: server ammo count sync (v1.0) and a HUD count stuck at 0 (v1.0.4) (Official).
 - "Infinite ammo" mods exist (Reported). Old mod files can still load after being disabled (Official), and servers allow client mods by default (`bAllowClientMod=True`, Static).
+- Six vanilla weapons have an endless magazine by design, among them the Overheat Rifle and Beam Launcher (Runtime, server build). See `diagnostics/ammo/README.md`.
 - No confirmed vanilla infinite-ammo bug was found.
 
 Most likely cause: a leftover mod (Hypothesis). Test in this order and stop at the first positive:
@@ -130,12 +135,12 @@ Most likely cause: a leftover mod (Hypothesis). Test in this order and stop at t
 
 ```text
 docs/assessment.md
-bench/            capture analysis, server sampler, test routes
-config/           Tier 0 profiles, one documented cvar per entry
-mod/              Tier 1 C++ mod (created only when justified)
+palkit/           capture, analysis, server sampler, settings profiles
+config/           Tier 0 settings, each with its visual cost and risk
+diagnostics/      infinite-ammo check
+mod/              optional settings probe; a C++ mod only when justified
 tests/            parser and settings tests, synthetic data only
 results/          raw captures with hardware and version metadata
-THIRD_PARTY.md
 ```
 
 The repository is public, so no game files, dumps or save files should be committed. It also needs a licence; MIT would match UE4SS.
@@ -190,7 +195,7 @@ Stop after milestone 2 if the config profile delivers the available gain.
 
 ## 12. Recommended first task
 
-Build `bench/`: a standard-library Python script that turns PresentMon, CapFrameX and MangoHud captures into the metrics above, plus a server sampler for the REST endpoints, with tests on synthetic data. Then capture a vanilla baseline and test foliage time slicing against it.
+Build a benchmark kit: a standard-library Python script that turns PresentMon, CapFrameX and MangoHud captures into the metrics above, plus a server sampler for the REST endpoints, with tests on synthetic data. Then capture a vanilla baseline and test the streaming budgets against it. (The kit is now built; see `docs/benchmarking.md`.)
 
 ## Sources
 
