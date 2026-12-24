@@ -92,7 +92,7 @@
       "sides": ["client", "listen", "server"],
       "experimental": true,
       "risk": "After a change the game's own menu cannot change that setting again until the game is restarted.",
-      "evidence": "Untested in the game.",
+      "evidence": "Set and gave back values in the Windows v1.1.1 server under Wine with no players. What it does to a player's picture or speed is untested.",
       "options": {
         "bloom": {"type": "number", "default": null, "min": 0, "max": 5, "help": "Glow of bright lights. Lost: Lights and bright skies lose their glow."},
         "capsule-shadows": {"type": "number", "default": null, "min": 0, "max": 1, "help": "Soft character shadows. Lost: Characters and Pals lose soft indirect shadows."},

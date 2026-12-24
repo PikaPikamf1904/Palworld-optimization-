@@ -214,13 +214,13 @@ server this was about 63 bytes of script memory per turn: a few MB a day at one 
 cores, a synthetic world with 28 bases, **no player connected**. Nothing here says anything about a
 player's game.
 
-**Proof run** (one start, commit 19ac55b). A separate observer script read the live values itself, so
+**Proof run** (one start, the mod as in commit 21b8060). A separate observer script read the live values itself, so
 the table does not rest on the runtime's own log.
 
 | Step | Far sources off (of 28) | GC interval s | Actor budget ms | Priority time ms |
 |---|---|---|---|---|
-| Before any module (world 28 s old) | 0 | 30 | 5 | 15 |
-| All four modules on | 28 | 60 | 3 | 5 |
+| Before any module | 0 | 30 | 5 | 15 |
+| All modules on | 28 | 60 | 3 | 5 |
 | Switched off while running | 0 | 30 | 5 | 15 |
 | Switched on again | 28 | 60 | 3 | 5 |
 | Bad values for profiler, gc-pacing and stream-pacing; far-sources left on | 28 | 30 | 5 | 15 |
@@ -228,14 +228,15 @@ the table does not rest on the runtime's own log.
 - A test module that fails on purpose changed a fourth setting, was stopped after its error, and that
   setting went back. The other modules kept running.
 - Each bad line was reported with a reason and turned off only its own module.
-- The server shut down cleanly (12 s) with no crash folder. **No `stop` event was written**: this UE4SS
+- Picture values of `live-settings` followed too: change, removal, all off, a bad value and values with a time 300 s
+  old each gave the first values back.
+- In an earlier run (commit 19ac55b) the server shut down cleanly (12 s) with no crash folder. **No `stop` event was written**: this UE4SS
   does not tell the mod that it is closing.
 - One `far-sources` search took about 0.1 s of the game thread, and so did one object count at level
   `high`. The other modules' calls took 0 to 2 ms.
 - The profiler counted 84 streaming sources, 28 base camps and 841 work items.
 
-
-**Stability runs** (commit 19ac55b, a second copy of the same server, every module on, profiler at `high`):
+**Stability runs** (the earlier commit 19ac55b, a second copy of the same server, every module on, profiler at `high`):
 
 | Start | Length | Modules switched | Crashes |
 |---|---|---|---|
@@ -244,6 +245,27 @@ the table does not rest on the runtime's own log.
 | 3 | 60 s | no | 0 |
 
 ### What the mod itself costs
+
+**How long its calls take.** **Runtime**, 2026-12-24, same server and world, no player, two alternating runs of about
+250 s for each version, with modules switched much more often than in real use. Milliseconds per call, middle / longest.
+"Before" is the first version of 0.5 (commit 96a8142), "after" is commit 4759e53, whose measured code is still in use.
+
+| Call | Before | After, object counts off (default) | After, object counts on |
+|---|---|---|---|
+| profiler, one look | 0.022 / 233 | 0.022 / 4 | 0.024 / 310 |
+| far-sources, one look | 0.019 / 201 | 0.025 / 192 | 0.029 / 121 |
+| far-sources, start | 126 / 156 | 99 / 151 | 94 / 181 |
+| far-sources, stop | 122 / 180 | 96 / 137 | 91 / 149 |
+| stream-pacing, one look | 0.037 / 4.2 | 0.078 / 4.7 | 0.081 / 4.0 |
+| gc-pacing, one look | 0.036 / 1.6 | 0.071 / 4.3 | 0.074 / 5.2 |
+| All turns of one run together | 8.6 and 8.6 s | 2.5 and 1.7 s | 6.7 and 6.1 s |
+| Turns over 100 ms in one run | 56 and 48 | 9 and 4 | 32 and 24 |
+
+The gain comes from counting objects only when asked. The two pacing modules now do more and take about twice as long
+per look, still under 0.1 ms. **Not fixed:** the longest `far-sources` calls stop the game thread for 0.1 to 0.2 s. This
+is the cost of the mod on a server, not a gain in a player's game.
+
+**Processor time of the whole server**, measured with the earlier commit 19ac55b and not repeated since.
 
 **Runtime**, 2026-12-24, same server and world, no player. Processor time of the whole server in percent of
 one core; other test programs ran on the machine at the same time, so the numbers are rough.
