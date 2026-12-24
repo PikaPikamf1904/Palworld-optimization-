@@ -32,6 +32,10 @@ local NAMES = {
     "r.Streaming.AmortizeCPUToGPUCopy",
     "r.Streaming.MaxNumTexturesToStreamPerFrame",
     "r.PSOPrecaching",
+    "grass.densityScale",
+    "r.BloomQuality",
+    "r.LightShaftQuality",
+    "r.SkeletalMeshLODBias",
 }
 
 local function report()
