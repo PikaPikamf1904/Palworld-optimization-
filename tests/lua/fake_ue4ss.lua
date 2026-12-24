@@ -150,22 +150,38 @@ function FindAllOf(class)
     if #live == 0 then return nil end
     return live
 end
-function LoopAsync(_, fn) loop = fn end
+-- Two loops at once would mean two threads in the mod's Lua memory.
+function LoopAsync(_, fn)
+    if loop then io.stderr:write("CRASH: a second async loop was started\n") os.exit(3) end
+    loop = fn
+end
+function game.looping() return loop ~= nil end
 -- game.overlap: the worst case of UE4SS 3.0.1, a turn that runs before the async side has left.
+-- While a turn runs there must be no async loop, except in the worst case below.
 function ExecuteInGameThread(fn)
     game.asked_at = now
     if not game.overlap then queue[#queue + 1] = fn return end
-    local plain = os.clock
+    local plain, ending = os.clock, loop
     os.clock = function() now = now + 0.001 return now end
     game.turns = game.turns + 1
+    loop = nil -- the callback that is asking has not returned yet, but it is about to
     fn()
     os.clock = plain
+    game.restarted = loop -- the turn's new loop outlives the old callback's "true"
 end
 function RegisterHook() error("the runtime must not register hooks") end
 RegisterKeyBind, NotifyOnNewObject, RegisterLoadMapPreHook = RegisterHook, RegisterHook, RegisterHook
 local shared = {}
 ModRef = {
-    SetSharedVariable = function(_, key, value) shared[key] = value end,
+    -- UE4SS deletes the old value as the new value's type: a change of type crashes the game.
+    SetSharedVariable = function(_, key, value)
+        if shared[key] ~= nil and value ~= nil and math.type(shared[key]) ~= math.type(value)
+            or shared[key] ~= nil and value ~= nil and type(shared[key]) ~= type(value) then
+            io.stderr:write("CRASH: shared variable " .. key .. " changed type\n")
+            os.exit(3)
+        end
+        shared[key] = value
+    end,
     GetSharedVariable = function(_, key) return shared[key] end,
 }
 
@@ -188,10 +204,17 @@ end
 -- One beat: the async loop, then the game thread runs what was asked (unless stalled).
 function game.beat()
     now = now + 0.5
-    if loop and loop() then loop = nil end
+    if loop then
+        local running = loop
+        if running() then
+            if game.restarted then loop, game.restarted = game.restarted, nil
+            else loop = nil end
+        end
+    end
     if not game.stalled then
         while #queue > 0 do
             game.turns = game.turns + 1
+            if loop then io.stderr:write("CRASH: an async loop is alive during a turn\n") os.exit(3) end
             table.remove(queue, 1)()
         end
     end

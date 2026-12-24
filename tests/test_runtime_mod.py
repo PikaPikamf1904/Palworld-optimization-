@@ -58,7 +58,7 @@ def settings(*lines):
 
 @unittest.skipUnless(LUA, "Lua 5.4 is not installed")
 class Runtime(unittest.TestCase):
-    def play(self, scenario, size=SERVER_SIZE, exe=SERVER_EXE, extra=None, budget=60):
+    def play(self, scenario, size=SERVER_SIZE, exe=SERVER_EXE, extra=None, budget=60, patch=None):
         """Runs `scenario` in a fake game folder. Returns (events, results, printed text)."""
         with tempfile.TemporaryDirectory() as temp:
             game = Path(temp)
@@ -74,6 +74,11 @@ class Runtime(unittest.TestCase):
                 marker = 'core.MODULES = { "profiler",'
                 self.assertIn(marker, code)
                 core.write_text(code.replace(marker, 'core.MODULES = { "%s", "profiler",' % name), encoding="utf-8")
+            for path, (old, new) in (patch or {}).items():
+                file = folder / "Scripts" / path
+                code = file.read_text(encoding="utf-8")
+                self.assertIn(old, code)
+                file.write_text(code.replace(old, new), encoding="utf-8")
             script = game / "scenario.lua"
             script.write_text(scenario, encoding="utf-8")
             done = subprocess.run([LUA, str(FAKE), str(folder / "Scripts"), str(script)],
@@ -276,6 +281,38 @@ game.result("grew", collectgarbage("count") - early < 200)
 """
         _, results, _ = self.play(scenario, budget=120)
         self.assertEqual((results["automatic"], results["grew"]), ("false", "true"))
+
+    def test_the_loop_is_started_again_even_when_a_turn_goes_wrong(self):
+        # Both the turn and the error report that follows it raise.
+        line = "function log.push(name, mod, fields)\n"
+        broken = line + '        if mod == "core" and name == "module" then error("cannot report") end\n'
+        events, results, _ = self.play(
+            settings("profiler=on") + """
+game.find_returns_nil = true
+game.start()
+game.run(60)
+game.result("looping", game.looping())
+local turns = game.turns
+game.run(60)
+game.result("turns", game.turns > turns)
+""", patch={"events.lua": (line, broken)})
+        self.assertEqual((results["looping"], results["turns"]), ("true", "true"))
+
+    def test_a_shared_variable_never_changes_type(self):
+        # The fake stops the run, as a crash would, if one does. Switch a module on and off often.
+        scenario = """
+game.start()
+for round = 1, 4 do
+    game.settings("format=1\\ngc-pacing=on\\ngc-pacing.when=always\\nstream-pacing=on\\nstream-pacing.when=always\\n")
+    game.run(45)
+    game.settings("format=1\\n")
+    game.run(20)
+end
+game.result("gc", game.cvars["%s"])
+""" % GC
+        events, results, _ = self.play(scenario)
+        self.assertEqual(results["gc"], "30.0")
+        self.assertEqual(self.states(events, "gc-pacing"), ["on", "off"] * 4)
 
     # -- bad input -------------------------------------------------------------------
 

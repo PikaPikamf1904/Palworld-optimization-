@@ -2,13 +2,14 @@
 --
 -- Two threads, one Lua memory. UE4SS runs LoopAsync callbacks on its own thread and
 -- ExecuteInGameThread callbacks on the game thread, and nothing stops the two from running
--- Lua at the same moment. In 3.0.1 a turn often starts before the async callback that asked
--- for it has returned. Three guards:
---   1. they take turns. The async side reads settings.txt, writes events and asks for one
---      turn; the game thread does everything that touches the game; the async side waits.
---   2. a turn first waits until the async side has left (at most WAIT_SECONDS).
---   3. automatic garbage collection is off in this mod's own Lua memory (not the game's).
---      It is collected only on the async thread, while no turn is pending.
+-- Lua at the same moment. So the two sides play strict ping-pong:
+--   async side: reads settings.txt, writes events and, when there is work, asks for one turn
+--               on the game thread and ENDS its loop. No async callback of this mod exists
+--               while the turn runs.
+--   game side:  does everything that touches the game, and as its last act starts the loop again.
+-- Two more guards: a turn first waits until the async side has left (in 3.0.1 it often starts
+-- before that), and automatic garbage collection is off in this mod's own Lua memory (not the
+-- game's), so that memory is only collected at moments chosen here.
 -- No other callback is registered: no hooks, no key binds, nothing runs every frame.
 
 local core = {}
@@ -25,6 +26,10 @@ local SETTLE_SECONDS = 30 -- a new world must run this long before any module st
 local COST_SECONDS = 60
 local CORE_ERRORS = 5
 local SHARED = "PalkitRuntime.original." -- survives a UE4SS mod reload
+-- UE4SS frees the old value of a shared variable as if it had the NEW value's type. Storing a
+-- text over a number (or the other way round) damages the game's memory and can crash it. So
+-- these variables only ever hold numbers with decimals, and this one means "nothing stored".
+local NOTHING = -1e300
 
 function core.boot(boot)
     local load, folder = boot.load, boot.folder
@@ -35,9 +40,9 @@ function core.boot(boot)
     local modules, rules, costs = {}, {}, {}
     local config, config_text = settings.parse(nil, {}), false
     local settings_at, dirty = 0, false
-    collectgarbage("stop") -- guard 3
-    local busy, released, cooling, in_turn, asked_at = false, true, false, false, 0
-    local collect_due = false
+    collectgarbage("stop")
+    local released, in_turn, asked_at = true, false, 0
+    local start_loop -- set below
     local started, gave_up, core_errors = false, false, 0
     local booted, next_world_check, next_cost = os.clock(), 0, os.clock() + COST_SECONDS
     local world_id, world_age, look = nil, 0, nil
@@ -86,11 +91,11 @@ function core.boot(boot)
 
     local function shared_get(name)
         local ok, value = pcall(function() return ModRef:GetSharedVariable(SHARED .. name) end)
-        return ok and type(value) == "number" and value or nil
+        return ok and type(value) == "number" and value > NOTHING and value or nil
     end
 
     local function shared_set(name, value)
-        pcall(function() ModRef:SetSharedVariable(SHARED .. name, value or "") end)
+        pcall(function() ModRef:SetSharedVariable(SHARED .. name, (value or NOTHING) + 0.0) end)
     end
 
     -- Every console variable a module changes goes through here, so that it can be put back.
@@ -345,11 +350,13 @@ function core.boot(boot)
         if in_turn then return end
         in_turn = true
         local began = os.clock()
-        while not released and os.clock() - began < WAIT_SECONDS do end -- guard 2
+        while not released and os.clock() - began < WAIT_SECONDS do end
         local ok, problem = pcall(run_turn)
         if ok then core_errors = 0 else pcall(core_error, problem) end
-        in_turn, cooling, collect_due = false, true, true
-        busy = false -- last: this hands the Lua memory back to the async thread
+        -- Objects from this turn are freed here, on the game thread.
+        pcall(collectgarbage, "collect")
+        in_turn = false
+        start_loop() -- last, and reached whatever went wrong above: without it the mod is silent
     end
 
     local function read_settings(now)
@@ -392,35 +399,34 @@ function core.boot(boot)
         return refused and now >= next_world_check - WORLD_SECONDS + REFUSED_SECONDS
     end
 
+    -- One beat of the async loop. Returns true to end the loop, which it does only after it
+    -- has asked for a turn on the game thread.
     local function poll()
-        if busy then return end -- nothing that allocates memory may come before this line
-        if cooling then
-            cooling = false
-            return
-        end
-        -- From here on, the game thread is not running this mod's Lua.
         local now = os.clock()
-        local reading = now - settings_at >= SETTINGS_SECONDS
-        if collect_due or reading then
-            collect_due = false
+        if now - settings_at >= SETTINGS_SECONDS then
             collectgarbage("collect")
+            read_settings(now)
         end
-        if reading then read_settings(now) end
         if now >= next_cost then report_costs(now) end
         log.flush()
-        if not gave_up and due(now) then
-            busy, released, asked_at = true, false, os.clock()
-            if not pcall(ExecuteInGameThread, turn) then busy = false end
-            released = true -- the last thing done on this thread (guard 2)
-        end
+        if gave_up or not due(now) then return false end
+        released, asked_at = false, os.clock()
+        local queued = pcall(ExecuteInGameThread, turn)
+        released = true -- nothing after this line may allocate memory
+        return queued
     end
 
-    read_settings(booted)
-    LoopAsync(POLL_MS, function()
-        local ok, problem = pcall(poll)
-        if not ok then print("[PalkitRuntime] " .. tostring(problem) .. "\n") end
+    local function beat()
+        local ok, ended = pcall(poll)
+        if ok then return ended end
+        print("[PalkitRuntime] " .. tostring(ended) .. "\n")
         return false
-    end)
+    end
+
+    start_loop = function() LoopAsync(POLL_MS, beat) end
+
+    read_settings(booted)
+    start_loop()
 
     -- UE4SS 3.0.1 has no "unloading" callback. If it closes this Lua state, this still runs.
     PalkitRuntimeSentinel = setmetatable({}, { __gc = function()
