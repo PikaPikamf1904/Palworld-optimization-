@@ -1,22 +1,79 @@
 """Prompts, beeps and a start key that works while the game has focus."""
 
 import atexit
+import io
+import math
+import select
+import shutil
 import signal
+import struct
+import subprocess
 import sys
+import tempfile
 import threading
 import time
+import wave
+from pathlib import Path
 
 KEYS = {f"F{n}": 0x6F + n for n in range(1, 13)}
 
 
-def beep(count=1):
+SOUNDS = {"start": (660, 990), "stop": (990, 660), "fail": (330, 330, 330)}
+
+
+def tones(notes, rate=22050):
+    """A short .wav with one tone per note, so it plays through the normal sound output."""
+    data = io.BytesIO()
+    with wave.open(data, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        for note in notes:
+            tone = [int(12000 * math.sin(2 * math.pi * note * n / rate)) for n in range(int(rate * 0.18))]
+            out.writeframes(struct.pack(f"<{len(tone)}h", *tone) + bytes(int(rate * 0.06) * 2))
+    return data.getvalue()
+
+
+def _play(notes):
+    """Both ways Windows can make a sound: its speakers, and Beep. One of them is usually heard."""
     if sys.platform == "win32":
         import winsound
-        for _ in range(count):
-            winsound.Beep(880, 180)
-            time.sleep(0.08)
-    else:
-        print("\a" * count, end="", flush=True)
+        try:
+            winsound.PlaySound(tones(notes), winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+            for note in notes:
+                winsound.Beep(note, 180)
+                time.sleep(0.08)
+        except RuntimeError:  # No sound device.
+            pass
+        return
+    print("\a" * len(notes), end="", flush=True)
+    player = shutil.which("paplay") or shutil.which("pw-play")
+    if player:
+        path = Path(tempfile.gettempdir()) / f"palkit-{len(notes)}-{notes[0]}.wav"
+        try:
+            path.write_bytes(tones(notes))
+            subprocess.run([player, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+                           check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+def beep(count=1):
+    _play((880,) * count)
+
+
+def sound(kind):
+    """"start", "stop" or "fail" of a recording."""
+    _play(SOUNDS[kind])
+
+
+def title(text):
+    """The window title, which also shows on the task bar while the game is in front."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleTitleW(text)
+    elif sys.stdout is not None and sys.stdout.isatty():
+        print(f"\033]0;{text}\007", end="", flush=True)
 
 
 def say(text):
@@ -52,11 +109,11 @@ def stop_like_ctrl_c():
         signal.signal(number, on_signal)
 
 
-def run_as_admin(path):
+def run_as_admin(path, arguments=None):
     """Open a file with administrator rights. Windows asks the user first."""
     import ctypes
     started = 32
-    return ctypes.windll.shell32.ShellExecuteW(None, "runas", str(path), None, str(path.parent), 1) > started
+    return ctypes.windll.shell32.ShellExecuteW(None, "runas", str(path), arguments, str(path.parent), 1) > started
 
 
 class StartKey:
@@ -85,25 +142,37 @@ class StartKey:
     def label(self):
         return f"press {self.name} (or Enter here)" if self.active else "press Enter here"
 
+    def pressed(self):
+        """True if the key, or Enter in this window, was pressed since the last look. Never waits."""
+        if sys.platform != "win32":
+            if sys.stdin is None or not sys.stdin.isatty():
+                return False
+            if not select.select([sys.stdin], [], [], 0)[0]:
+                return False
+            sys.stdin.readline()
+            return True
+        import ctypes
+        import ctypes.wintypes
+        import msvcrt
+        message, hotkey, found = ctypes.wintypes.MSG(), 0x0312, False
+        while ctypes.windll.user32.PeekMessageW(ctypes.byref(message), None, 0, 0, 1):
+            found = found or message.message == hotkey
+        while msvcrt.kbhit():
+            key = msvcrt.getwch()
+            if key == "\x03":
+                raise KeyboardInterrupt
+            found = found or key in "\r\n"
+        return found
+
     def wait(self, still_ok=lambda: True, check_every=2.0):
         """Wait for the key. Returns False if still_ok() turns false first (the game closed)."""
         if not self.active:
             input()
             return True
-        import ctypes
-        import ctypes.wintypes
-        import msvcrt
-        message, hotkey, checked = ctypes.wintypes.MSG(), 0x0312, time.monotonic()
+        checked = time.monotonic()
         while True:
-            while ctypes.windll.user32.PeekMessageW(ctypes.byref(message), None, 0, 0, 1):
-                if message.message == hotkey:
-                    return True
-            while msvcrt.kbhit():
-                key = msvcrt.getwch()
-                if key == "\x03":
-                    raise KeyboardInterrupt
-                if key in "\r\n":
-                    return True
+            if self.pressed():
+                return True
             if time.monotonic() - checked > check_every:
                 checked = time.monotonic()
                 if not still_ok():

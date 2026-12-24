@@ -65,6 +65,8 @@ def counter_paths(pid):
             r"\Processor Information(_Total)\% Processor Performance", r"\Memory\Available MBytes",
             r"\Process(Palworld-Win64-Shipping)\Working Set",
             r"\Thermal Zone Information(*)\% Passive Limit",
+            r"\PhysicalDisk(_Total)\% Idle Time", r"\PhysicalDisk(_Total)\Avg. Disk sec/Transfer",
+            r"\Memory\Pages Input/sec",
             rf"\GPU Engine(pid_{pid}_*engtype_3D)\Utilization Percentage",
             rf"\GPU Process Memory(pid_{pid}_*)\Shared Usage", rf"\GPU Process Memory(pid_{pid}_*)\Dedicated Usage"]
 

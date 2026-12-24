@@ -1,0 +1,299 @@
+"""The one-button workflow and the menu. The game, the clock and the capture tools are stand-ins."""
+
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from palkit import analysis, captures, diagnose, dialogs, facts, menu, recorder, session, system, ui
+
+MB = 1024 ** 2
+
+
+class Clock:
+    """Time that moves only when something sleeps."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+    time = monotonic
+
+    def process_time(self):
+        return 0.0
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class Capture:
+    def __init__(self):
+        self.stopped = False
+
+    def drawing(self):
+        return True
+
+    def alive(self):
+        return True
+
+    def helper_pids(self):
+        return []
+
+    def stop(self):
+        self.stopped = True
+
+    def offset(self, started):
+        return 0.0
+
+    def problem(self):
+        return "problem"
+
+
+class Key:
+    label = "F9"
+
+    def __init__(self, clock, at=()):
+        self.clock, self.at = clock, list(at)
+
+    def pressed(self):
+        if self.at and self.clock.now - 1000 >= self.at[0]:
+            self.at.pop(0)
+            return True
+        return False
+
+
+class Temp(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        for target, name, value in ((recorder, "ROOT", self.dir), (recorder, "RESULTS", self.dir / "results"),
+                                    (ui, "sound", mock.Mock()), (ui, "title", mock.Mock())):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+
+class Monitor(Temp):
+    def watch(self, memory, key_at=(), minutes=2, attached=False):
+        """Run the monitor. `memory(t)` is the game's memory in bytes, or None once the game is gone."""
+        clock, status = Clock(), {}
+        watch = diagnose.Watch(self.dir / "watch.csv")
+        sample = lambda: None if memory(clock.now - 1000) is None else (1, memory(clock.now - 1000))
+        with mock.patch.object(diagnose, "time", clock), mock.patch.object(system, "game_sample", sample), \
+                mock.patch.object(system, "memory_available", return_value=2 * 1024 ** 3), \
+                contextlib.redirect_stdout(io.StringIO()):
+            reason = diagnose.monitor(Capture(), watch, Key(clock, key_at), minutes, attached, status, self.dir)
+        watch.close()
+        return reason, status, clock.now - 1000
+
+    @staticmethod
+    def play(start):
+        return lambda t: 2000 * MB + (int(t) * 3 * MB if t >= start else 0)
+
+    def test_recording_counts_from_play_not_from_the_title_screen(self):
+        reason, status, elapsed = self.watch(self.play(100))
+        self.assertEqual(reason, "time limit")
+        self.assertTrue(100 <= status["gameplay_at"] <= 114, status)
+        self.assertAlmostEqual(elapsed, status["gameplay_at"] + 120, delta=3)
+
+    def test_it_starts_anyway_if_play_is_never_recognised(self):
+        reason, status, _ = self.watch(self.play(10 ** 6))
+        self.assertAlmostEqual(status["gameplay_at"], diagnose.MENU_LIMIT, delta=3)
+        self.assertEqual(reason, "time limit")
+
+    def test_a_running_game_needs_no_title_screen_first(self):
+        _, status, _ = self.watch(self.play(0), attached=True)
+        self.assertLess(status["gameplay_at"], 15)
+
+    def test_ways_to_stop(self):
+        self.assertEqual(self.watch(self.play(20), key_at=[80])[0], "stopped with the key")
+        self.assertEqual(self.watch(lambda t: self.play(20)(t) if t < 90 else None)[0], "the game was closed")
+        # One missed look at the process list does not end the recording.
+        self.assertEqual(self.watch(lambda t: None if 80 <= t < 81.5 else self.play(20)(t))[0], "time limit")
+
+    def test_the_key_before_play_starts_the_clock_and_never_stops_at_once(self):
+        reason, status, elapsed = self.watch(self.play(10 ** 6), key_at=[30, 32, 33])
+        self.assertAlmostEqual(status["gameplay_at"], 30, delta=3)
+        self.assertEqual(reason, "time limit")
+
+
+class Run(Temp):
+    """diagnose.run with the Linux capture replaced."""
+
+    def run_it(self, sample, minutes=1):
+        clock, made = Clock(), []
+
+        class Fake(Capture):
+            def __init__(fake, folder, pid, total):
+                super().__init__()
+                fake.folder, fake.options = folder, "MANGOHUD_CONFIGFILE=x mangohud %command%"
+                made.append(fake)
+
+            def stop(fake):
+                super().stop()
+                rows = ["elapsed,frametime,gpu_load"]
+                for n in range(int((clock.now - 1000) * 25)):
+                    rows.append(f"{n * 40_000_000},40,97")
+                (fake.folder / "frames.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+        with mock.patch.object(diagnose, "time", clock), mock.patch.object(diagnose, "MangoCapture", Fake), \
+                mock.patch.object(system, "IS_WINDOWS", False), mock.patch.object(system, "game_running", return_value=True), \
+                mock.patch.object(system, "game_sample", lambda: sample(clock.now - 1000)), \
+                mock.patch.object(system, "memory_available", return_value=None), \
+                mock.patch.object(facts, "collect", return_value={"collected": "now"}), \
+                mock.patch.object(facts, "game_dir", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out:
+            folder, result = diagnose.run(minutes=minutes, show=False)
+        return folder, result, made[0], out.getvalue()
+
+    def test_from_start_to_zip(self):
+        folder, result, capture, out = self.run_it(lambda t: (1, 2000 * MB + int(t) * 3 * MB))
+        status = json.loads((folder / "status.json").read_text())
+        self.assertEqual((status["state"], status["stop_reason"]), ("analysed", "time limit"))
+        self.assertTrue(capture.stopped)
+        self.assertEqual(result["findings"][0]["id"], "graphics")
+        with zipfile.ZipFile(next(self.dir.glob("palkit-bundle-diagnose-*.zip"))) as archive:
+            names = [n.rsplit("/", 1)[1] for n in archive.namelist()]
+        for name in ("facts.json", "frames.csv", "watch.csv", "report.html", "report.md", "status.json"):
+            self.assertIn(name, names)
+        self.assertIn("The one thing to do next", out)
+        self.assertEqual(diagnose.history()[0][0], folder)
+
+    def test_ctrl_c_still_stops_the_capture_and_reads_what_there_is(self):
+        def sample(t):
+            if t > 40:
+                raise KeyboardInterrupt
+            return 1, 2000 * MB + int(t) * 3 * MB
+
+        folder, result, capture, _ = self.run_it(sample)
+        self.assertTrue(capture.stopped)
+        self.assertEqual(json.loads((folder / "status.json").read_text())["stop_reason"], "stopped with Ctrl+C")
+        self.assertGreater(result["seconds"], 30)
+
+    def test_a_crash_of_palkit_itself_leaves_a_record(self):
+        def sample(t):
+            if t > 20:
+                raise ValueError("boom")
+            return 1, 2000 * MB
+
+        with self.assertRaises(ValueError):
+            self.run_it(sample)
+        folder = analysis.recordings()[0]
+        self.assertEqual(json.loads((folder / "status.json").read_text())["state"], "recorded")
+        self.assertIn("palkit analyze can still read it", diagnose.history()[0][1])
+
+    def test_compact_keeps_what_is_read(self):
+        path = self.dir / "frames.csv"
+        path.write_text("Application,ProcessID,SwapChainAddress,PresentMode,TimeInMs,MsBetweenPresents,MsGPUBusy,Extra\n"
+                        "g,1,0x1,Flip,0,20,10,abcdefgh\ng,1,0x1,Flip,20,20,10,abcdefgh\ncut,off", encoding="utf-8")
+        before = captures.frame_series(path)
+        diagnose.compact(path)
+        self.assertNotIn("abcdefgh", path.read_text())
+        self.assertEqual(captures.frame_series(path), before)
+
+
+class Menu(Temp):
+    class Front:
+        """Answers from a list, and remembers the screens."""
+
+        windows = False
+
+        def __init__(self, answers, yes=False):
+            self.answers, self.yes, self.seen, self.messages = list(answers), yes, [], []
+
+        def choose(self, screen, back="Back"):
+            self.seen.append(screen)
+            return self.answers.pop(0) if self.answers else None
+
+        def confirm(self, title, text, yes):
+            return self.yes
+
+        def message(self, title, text):
+            self.messages.append(text)
+
+    def test_the_first_screen_keeps_its_numbers(self):
+        with mock.patch.object(session, "unfinished", return_value=[]):
+            plain = [item.label for item in menu.top().items]
+        with mock.patch.object(session, "unfinished", return_value=["route"]):
+            more = [item.label for item in menu.top().items]
+        self.assertEqual(more[:len(plain)], plain)
+        self.assertEqual((plain[0], len(plain)), ("Diagnose my game", 6))
+        self.assertIn("route", more[-1])
+
+    def test_walking_the_menu(self):
+        ran = []
+        front = self.Front([0, 5, 1, None, 4], yes=True)  # Diagnose; More > Check this PC; back; Restore.
+        menu.Menu(ran.append, lambda: True, front).show()
+        self.assertEqual(ran, [["diagnose"], ["check"], ["restore"]])
+
+    def test_nothing_is_done_without_a_yes(self):
+        ran = []
+        menu.Menu(ran.append, lambda: True, self.Front([4, 5, 5], yes=False)).show()
+        self.assertEqual(ran, [])
+
+    def test_a_screen_that_cannot_be_built_says_why(self):
+        front = self.Front([3])
+        with mock.patch.object(facts, "game_dir", return_value=None):
+            menu.Menu(lambda command: None, lambda: True, front).show()
+        self.assertTrue(front.messages)
+
+    def test_output_is_shown_again_in_a_window(self):
+        front = self.Front([0])
+        front.windows = True
+        with contextlib.redirect_stdout(io.StringIO()):
+            menu.Menu(lambda command: print("all good"), lambda: True, front).show()
+        self.assertEqual(front.messages, ["all good"])
+
+
+class Dialogs(unittest.TestCase):
+    SCREEN = menu.Screen("Title <x>", "A & B", [menu.Item("One", "note", None), menu.Item("Two", "", None)])
+
+    def test_the_terminal_explains_a_wrong_number(self):
+        with mock.patch("builtins.input", side_effect=["9", "x", "2"]), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(dialogs.Terminal().choose(self.SCREEN), 1)
+        self.assertEqual(out.getvalue().count("There is no choice"), 2)
+
+    def test_a_failing_dialog_gives_way_to_the_terminal_for_good(self):
+        broken = mock.Mock()
+        broken.choose.side_effect = OSError("no display")
+        with mock.patch.object(dialogs, "native", return_value=broken):
+            front = dialogs.Front("dialog")
+        with mock.patch("builtins.input", return_value="1"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(front.choose(self.SCREEN), 0)
+            self.assertEqual(front.choose(self.SCREEN), 0)
+        self.assertEqual(broken.choose.call_count, 1)
+        self.assertFalse(front.windows)
+
+    def test_remote_shells_and_missing_tools_get_the_terminal(self):
+        with mock.patch.dict("os.environ", {"SSH_CONNECTION": "1", "PALKIT_UI": ""}), \
+                mock.patch.object(dialogs, "native", side_effect=AssertionError("not asked")):
+            self.assertFalse(dialogs.Front().windows)
+        with mock.patch.dict("os.environ", {"DISPLAY": ":0"}), mock.patch("shutil.which", return_value=None), \
+                mock.patch("sys.platform", "linux"):
+            self.assertIsNone(dialogs.native())
+
+    def test_what_zenity_is_told(self):
+        done = mock.Mock(returncode=0, stdout="2\n", stderr="")
+        with mock.patch("subprocess.run", return_value=done) as run:
+            self.assertEqual(dialogs.Zenity("zenity").choose(self.SCREEN), 1)
+        self.assertIn("--text=Title &lt;x&gt;\nA &amp; B", run.call_args[0][0])
+        for code, stderr in ((5, ""), (-9, ""), (1, "Gtk-WARNING: cannot open display: :0")):
+            done.returncode, done.stderr = code, stderr
+            with mock.patch("subprocess.run", return_value=done), self.assertRaises(OSError):
+                dialogs.Zenity("zenity").choose(self.SCREEN)
+
+
+class Sound(unittest.TestCase):
+    def test_the_sound_is_a_real_wave_file(self):
+        data = ui.tones((660, 990))
+        self.assertEqual((data[:4], data[8:12]), (b"RIFF", b"WAVE"))
+
+
+if __name__ == "__main__":
+    unittest.main()

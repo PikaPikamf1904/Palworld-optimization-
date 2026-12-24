@@ -199,7 +199,23 @@ class PcCheckTest(unittest.TestCase):
                           "Copy-Item", "Move-Item", "Out-File", "Invoke-WebRequest", "Invoke-RestMethod",
                           "/setactive", "/change", "/setacvalueindex", "/setdcvalueindex", "Enable-", "Disable-"):
             self.assertNotIn(forbidden.lower(), text.lower(), forbidden)
-        self.assertEqual(text.count("Set-Content"), 1, "the only write is the report")
+        writes = re.findall(r"Set-Content -LiteralPath (\$\w+)", text)
+        self.assertEqual((writes, text.count("Set-Content")), (["$report", "$FactsOut"], 2), "no other writes")
+
+    def test_facts_file_for_palkit(self):
+        folder = self.dir / "out"
+        folder.mkdir()
+        source = folder / "in.json"
+        source.write_text(json.dumps(dict(BAD, top_cpu_programs=["Alice: 30%"], power_mode="C:\\Users\\Alice\\x")),
+                          encoding="utf-8")
+        output = folder / "facts.json"
+        done = subprocess.run([SHELL, "-NoProfile", "-File", str(SCRIPT), "-FactsFile", str(source), "-OutputFolder",
+                               str(folder), "-FactsOut", str(output)], capture_output=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        data = json.loads(output.read_text(encoding="utf-8-sig"))
+        self.assertEqual(data["facts"]["disk_media"], "HDD")
+        self.assertIn("(path hidden)", data["facts"]["power_mode"])
+        self.assertIn("Plug in the charger", " ".join(f["ToDo"] for f in data["findings"]))
 
     def test_script_and_starter_are_ascii_with_crlf(self):
         for path in (SCRIPT, STARTER):

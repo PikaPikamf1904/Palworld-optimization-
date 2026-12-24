@@ -7,14 +7,16 @@
   shows the most important points and saves a full text report next to this
   script. No administrator rights are needed. Works in Windows PowerShell 5.1.
   -FactsFile reads recorded facts (JSON) instead of this PC, so the advice
-  rules can be tested on any computer.
+  rules can be tested on any computer. -FactsOut also writes the facts and
+  findings as JSON, which palkit's diagnosis reads.
 .EXAMPLE
   .\Check-PalPC.ps1
 #>
 [CmdletBinding()]
 param(
     [string]$FactsFile,
-    [string]$OutputFolder
+    [string]$OutputFolder,
+    [string]$FactsOut
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,6 +36,9 @@ $script:PlanNames = @{
     '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c' = 'High performance'
     'e9a42b02-d5df-448d-aa00-03f14749eb61' = 'Ultimate Performance'
     '961cc777-2547-4f9d-8174-7d86181b8a7a' = 'Best power efficiency'
+    '00000000-0000-0000-0000-000000000000' = 'Balanced'
+    '3af9b8d9-7c97-431d-ad78-34a8bfea439f' = 'Better performance'
+    'ded574b5-45a0-4f42-8737-46345c09c238' = 'Best performance'
 }
 
 # Every fact the report can show, in report order. Other keys in a facts file are ignored.
@@ -142,6 +147,16 @@ function Get-PalPowerName {
     $name = [regex]::Match($text, '\(([^)\r\n]+)\)')
     if (-not $name.Success) { throw "powercfg $Option gave no name" }
     return $name.Groups[1].Value
+}
+
+function Get-PalPowerMode {
+    # The Windows power mode is kept beside the power plan. Read only; powercfg is asked if it is missing.
+    param([bool]$PluggedIn = $true)
+    $name = if ($PluggedIn) { 'ActiveOverlayAcPowerScheme' } else { 'ActiveOverlayDcPowerScheme' }
+    $value = Get-PalRegistryValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' -Name $name
+    $key = ([string]$value).ToLowerInvariant().Trim('{', '}')
+    if ($script:PlanNames.ContainsKey($key)) { return $script:PlanNames[$key] }
+    return Get-PalPowerName -Option '/getactiveoverlay'
 }
 
 function Find-PalSteamApp {
@@ -259,7 +274,7 @@ function Get-PalPcFact {
     }
     Add-PalFact -Facts $facts -Name 'battery_saver_on' -Read { (((Get-PalPowerStatus)[3] -band 1) -eq 1) }
     Add-PalFact -Facts $facts -Name 'power_plan' -Read { Get-PalPowerName -Option '/getactivescheme' }
-    Add-PalFact -Facts $facts -Name 'power_mode' -Read { Get-PalPowerName -Option '/getactiveoverlay' }
+    Add-PalFact -Facts $facts -Name 'power_mode' -Read { Get-PalPowerMode -PluggedIn ($facts['on_ac_power'] -ne $false) }
 
     # Disks
     Add-PalFact -Facts $facts -Name 'system_drive' -Read { $env:SystemDrive }
@@ -731,4 +746,8 @@ $findings = @(Get-PalPcAdvice -Facts $facts)
 $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm'
 $report = Join-Path $OutputFolder $script:ReportName
 Set-Content -LiteralPath $report -Value @(Format-PalPcReport -Findings $findings -Facts $facts -Stamp $stamp) -Encoding UTF8
+if ($FactsOut) {
+    $data = @{ facts = $facts; findings = @($findings) } | ConvertTo-Json -Depth 6
+    Set-Content -LiteralPath $FactsOut -Value (Protect-PalText $data) -Encoding UTF8
+}
 Format-PalPcSummary -Findings $findings

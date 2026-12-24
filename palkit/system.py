@@ -133,8 +133,10 @@ def launch_game():
     return True
 
 
-def _windows_processes():
+def _windows_processes(memory=None):
     """[(pid, program, CPU seconds used so far)], from one system call. It opens no program, so not the game either.
+
+    A dictionary passed as `memory` is filled with {pid: bytes of memory in use}.
 
     Starting a tool such as tasklist for this would take time from the game.
     """
@@ -153,6 +155,8 @@ def _windows_processes():
         step, = struct.unpack_from("<I", data, at)
         user, kernel, length, name, pid = struct.unpack_from(layout, data, at + 40)
         found.append((pid, ctypes.wstring_at(name, length // 2) if name else "", (user + kernel) / 1e7))
+        if memory is not None and ctypes.sizeof(ctypes.c_void_p) == 8:
+            memory[pid], = struct.unpack_from("<Q", data, at + 144)  # WorkingSetSize
         at += step
     if os.getpid() not in [pid for pid, _, _ in found]:  # A wrong "not running" could change settings in an open game.
         raise RuntimeError("Windows could not say which programs are running, so palkit stopped. Try again")
@@ -269,6 +273,39 @@ def game_running():
     return _last_game is not None
 
 
+def game_sample():
+    """(pid, memory in bytes) of the running game, or None. One system call; the game is not opened."""
+    if IS_WINDOWS:
+        memory = {}
+        for pid, name, _ in _windows_processes(memory):
+            if name.lower() == GAME_PROCESS.lower():
+                return pid, memory.get(pid, 0)
+        return None
+    if not game_running():
+        return None
+    try:
+        pages = int(Path("/proc", _last_game, "statm").read_text().split()[1])
+    except (OSError, ValueError, IndexError):
+        pages = 0
+    return int(_last_game), pages * os.sysconf("SC_PAGE_SIZE")
+
+
+def memory_available():
+    """Bytes of memory a program could still get, or None."""
+    if IS_WINDOWS:
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                        ("available", ctypes.c_ulonglong), *((f"other{n}", ctypes.c_ulonglong) for n in range(5))]
+        status = Status(length=ctypes.sizeof(Status))
+        return status.available if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+    try:
+        return int(re.search(r"MemAvailable:\s*(\d+)", Path("/proc/meminfo").read_text()).group(1)) * 1024
+    except (OSError, AttributeError):
+        return None
+
+
 def on_battery():
     if IS_WINDOWS:
         import ctypes
@@ -287,7 +324,8 @@ def hardware():
     info = {"os": platform.platform(), "logical_cpus": os.cpu_count()}
     if IS_WINDOWS:
         script = ("$c=Get-CimInstance Win32_Processor|Select -First 1;$o=Get-CimInstance Win32_OperatingSystem;"
-                  "$g=@(Get-CimInstance Win32_VideoController|%{$_.Name+' | driver '+$_.DriverVersion});"
+                  "$g=@(Get-CimInstance Win32_VideoController|%{$_.Name+' | driver '+$_.DriverVersion"
+                  "+$(if($_.DriverDate){' of '+$_.DriverDate.ToString('yyyy-MM-dd')})});"
                   "$m=@(Get-CimInstance Win32_PhysicalMemory);"
                   "@{cpu=$c.Name;os=$o.Caption+' '+$o.Version;gpu=$g;"
                   "ram_gb=[math]::Round($o.TotalVisibleMemorySize/1MB,1);"

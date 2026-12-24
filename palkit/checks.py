@@ -8,7 +8,8 @@ import sys
 from . import TESTED_BUILD_IDS, TESTED_GAME_VERSION, backup, profiles, recorder, system
 
 OK, WARN, FAIL = "ok", "warn", "FAIL"
-LOADER_FILES = ("dwmapi.dll", "xinput1_3.dll", "UE4SS.dll", "ue4ss/UE4SS.dll", "version.dll", "winhttp.dll")
+LOADER_FILES = ("dwmapi.dll", "xinput1_3.dll", "UE4SS.dll", "ue4ss/UE4SS.dll", "version.dll", "winhttp.dll", "d3d11.dll",
+                "dxgi.dll", "winmm.dll", "dsound.dll")
 
 
 def may_capture():

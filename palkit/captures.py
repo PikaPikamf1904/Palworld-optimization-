@@ -1,5 +1,6 @@
 """Readers for PresentMon, CapFrameX-style, MangoHud, typeperf and server CSV files."""
 
+import array
 import collections
 import csv
 import math
@@ -112,39 +113,112 @@ def _mangohud(header, table):
     return {"kind": "mangohud", "frames": frames, "extra": extra}
 
 
-def read_counters(path):
-    """Summarize a Windows typeperf CSV. Instances of one counter are summed per sample."""
-    groups = {
-        "cpu_pct": ("% processor utility", 1.0),
-        "cpu_performance_pct": ("% processor performance", 1.0),
-        "ram_available_gb": ("available mbytes", 1 / 1024),
-        "gpu_pct": ("utilization percentage", 1.0),
-        "gpu_shared_gb": ("shared usage", 1 / 1024 ** 3),
-        "gpu_dedicated_gb": ("dedicated usage", 1 / 1024 ** 3),
-        "game_ram_gb": ("working set", 1 / 1024 ** 3),
-    }
+def frame_series(path, limit=2_000_000):
+    """(seconds since the capture began, frame times in ms, GPU busy ms or -1), for work along a timeline.
+
+    Rows are read one at a time into compact arrays, so a ten minute log needs a few megabytes.
+    """
+    header, chains = None, collections.Counter()
+    for row in _rows(path):
+        if header is None:
+            lowered = [cell.strip().lower() for cell in row]
+            if any(name in lowered for name in FRAME_COLUMNS):
+                header = lowered
+                owner = [header.index(name) for name in ("processid", "swapchainaddress") if name in header]
+        elif len(row) >= len(header) and "swapchainaddress" in header:
+            chains[tuple(row[i] for i in owner)] += 1
+    if header is None:
+        raise CaptureError(f"{Path(path).name}: no frame-time column found")
+    best = chains.most_common(1)[0][0] if chains else None
+    column = header.index(next(name for name in FRAME_COLUMNS if name in header))
+    mango = "elapsed" in header and "frametime" in header
+    clock, scale = next(((header.index(name), factor) for name, factor in
+                         (("elapsed", 1e-9), ("timeinseconds", 1.0), ("timeinms", 0.001),
+                          ("cpustarttimeinms", 0.001), ("cpustarttimeinseconds", 1.0)) if name in header), (None, 0))
+    busy = next((header.index(n) for n in ("msgpubusy", "gpubusy", "msgpuactive") if n in header), None)
+    load = header.index("gpu_load") if mango and "gpu_load" in header else None
+    times, frames, gpu = array.array("d"), array.array("f"), array.array("f")
+    first, last, seen = None, 0.0, False
+    for row in _rows(path):
+        if not seen:
+            seen = [cell.strip().lower() for cell in row] == header
+            continue
+        if len(row) < len(header) or (best and tuple(row[i] for i in owner) != best):
+            continue
+        value = _number(row[column])
+        if value is None or not 0 < value < MAX_FRAME_MS:
+            continue
+        stamp = _number(row[clock]) if clock is not None else None
+        if stamp is not None:
+            if first is None:  # Both tools count from when they began. A very large number is some other clock.
+                first = stamp if stamp * scale > 86400 else 0.0
+            at = (stamp - first) * scale
+        if stamp is None or at < last:  # No clock, or a damaged one: add up the frame times instead.
+            at = last + value / 1000 if frames else 0.0
+        last = at
+        share = -1.0
+        if busy is not None and (part := _number(row[busy])) is not None and part >= 0:
+            share = min(part, value)
+        elif load is not None and (part := _number(row[load])) is not None and part > 0:
+            share = value * min(part, 100.0) / 100
+        times.append(at)
+        frames.append(value)
+        gpu.append(share)
+        if len(frames) >= limit:
+            break
+    return times, frames, gpu
+
+
+COUNTERS = {  # key: (end of the counter's name, factor)
+    "cpu_pct": ("% processor utility", 1.0),
+    "cpu_performance_pct": ("% processor performance", 1.0),
+    "ram_available_gb": ("available mbytes", 1 / 1024),
+    "gpu_pct": ("utilization percentage", 1.0),
+    "gpu_shared_gb": ("shared usage", 1 / 1024 ** 3),
+    "gpu_dedicated_gb": ("dedicated usage", 1 / 1024 ** 3),
+    "game_ram_gb": ("working set", 1 / 1024 ** 3),
+    "disk_idle_pct": ("% idle time", 1.0),
+    "disk_sec_per_transfer": ("avg. disk sec/transfer", 1.0),
+    "pages_in_per_s": ("pages input/sec", 1.0),
+}
+
+
+def counter_series(path):
+    """{key: [one value or None per sample]} of a typeperf CSV. Instances of one counter are summed."""
     rows = [r for r in _rows(path) if len(r) > 1]
     if len(rows) < 2:
         return {}
     header = [c.lower() for c in rows[0]]
     result = {}
-    limits = [v for i, name in enumerate(header) if name.endswith("% passive limit")
-              for r in rows[1:] if i < len(r) and (v := _number(r[i])) is not None and 0 < v <= 100]
-    if limits:
-        result["heat_limit_pct"] = min(limits)
-    for key, (needle, scale) in groups.items():
+    heat = [i for i, name in enumerate(header) if name.endswith("% passive limit")]
+    limits = [min((v for i in heat if i < len(r) and (v := _number(r[i])) is not None and 0 < v <= 100), default=None)
+              for r in rows[1:]]
+    if any(v is not None for v in limits):
+        result["heat_limit_pct"] = limits
+    for key, (needle, scale) in COUNTERS.items():
         columns = [i for i, name in enumerate(header) if name.endswith(needle)]
         samples = []
         for row in rows[1:]:
             values = [v for i in columns if i < len(row) and (v := _number(row[i])) is not None]
-            if values:
-                samples.append(sum(values) * scale)
-        if samples:
-            result[key] = statistics.fmean(samples)
-            result[key + ("_min" if key == "ram_available_gb" else "_max")] = (
-                min(samples) if key == "ram_available_gb" else max(samples))
-            if key == "cpu_performance_pct" and (change := fade(samples)) is not None:
-                result["cpu_speed_fade"] = change
+            samples.append(sum(values) * scale if values else None)
+        if any(v is not None for v in samples):
+            result[key] = samples
+    return result
+
+
+def read_counters(path):
+    """Summarize a Windows typeperf CSV."""
+    result = {}
+    for key, series in counter_series(path).items():
+        samples = [v for v in series if v is not None]
+        if key == "heat_limit_pct":
+            result[key] = min(samples)
+            continue
+        lowest = key in ("ram_available_gb", "disk_idle_pct")
+        result[key] = statistics.fmean(samples)
+        result[key + ("_min" if lowest else "_max")] = min(samples) if lowest else max(samples)
+        if key == "cpu_performance_pct" and (change := fade(samples)) is not None:
+            result["cpu_speed_fade"] = change
     return result
 
 
