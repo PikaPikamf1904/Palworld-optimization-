@@ -117,7 +117,7 @@ for _, id in ipairs(load("core").MODULES) do
     local sides, options = {}, {}
     for side in pairs(def.sides) do sides[#sides + 1] = q(side) end
     for name, rule in pairs(def.options) do
-        local parts = { '"type":' .. q(rule.type), '"default":' .. q(rule.default) }
+        local parts = { '"type":' .. q(rule.type), '"default":' .. (rule.default == nil and "null" or q(rule.default)) }
         if rule.min then parts[#parts + 1] = '"min":' .. q(rule.min) end
         if rule.max then parts[#parts + 1] = '"max":' .. q(rule.max) end
         if rule.choices then
@@ -153,7 +153,8 @@ print('{"runtime":' .. q(load("core").RUNTIME) .. ',"format":' .. load("settings
                 self.assertIs(entry["experimental"], True)
                 for key in ("title", "description", "risk", "evidence"):
                     self.assertTrue(entry[key])
-                described = {name: {k: v for k, v in rule.items() if k != "help"} for name, rule in entry["options"].items()}
+                described = {name: {k: v for k, v in rule.items() if k not in ("help", "stamp_of")}
+                             for name, rule in entry["options"].items()}
                 self.assertEqual(code["options"], described)
 
     def test_nothing_ships_switched_on(self):
@@ -313,6 +314,57 @@ game.result("gc", game.cvars["%s"])
         events, results, _ = self.play(scenario)
         self.assertEqual(results["gc"], "30.0")
         self.assertEqual(self.states(events, "gc-pacing"), ["on", "off"] * 4)
+
+    # -- options changed while running -------------------------------------------------
+
+    # A module that writes down what it sees, to show when it is restarted and what its options are.
+    SEES = """
+return {
+    id = "zz-live", kind = "profiler", sides = { server = true }, budget = 1, interval = 2, live_options = true,
+    options = { a = { type = "number", min = -5, max = 5 }, ["b-c"] = { type = "choice", choices = { "x", "y" } } },
+    start = function(ctx) ctx.emit("sample", { what = "start" }); ctx.state.seen = "" end,
+    step = function(ctx)
+        local now = tostring(ctx.opts.a) .. " " .. tostring(ctx.opts["b-c"])
+        if now ~= ctx.state.seen then ctx.state.seen = now; ctx.emit("sample", { what = now }) end
+    end,
+    stop = function(ctx) end,
+}
+"""
+
+    def test_live_options_reach_a_running_module_without_a_restart(self):
+        scenario = settings("zz-live=on") + """
+game.start()
+game.run(60)
+game.settings("format=1\\nzz-live=on\\nzz-live.a=-2.5\\n")
+game.run(20)
+game.settings("format=1\\nzz-live=on\\nzz-live.a=-2.5\\nzz-live.b-c=y\\n")
+game.run(20)
+game.settings("format=1\\nzz-live=on\\nzz-live.b-c=y\\n")
+game.run(20)
+game.settings("format=1\\nzz-live=on\\nzz-live.a=99\\n")
+game.run(20)
+"""
+        events, _, _ = self.play(scenario, extra={"zz-live": self.SEES})
+        self.assertEqual([e["what"] for e in self.of(events, "sample", "zz-live")],
+                         ["start", "nil nil", "-2.5 nil", "-2.5 y", "nil y"])
+        # A value out of range still turns the module off, as for every module.
+        self.assertEqual(self.states(events, "zz-live"), ["on", "off"])
+
+    def test_a_refused_module_with_live_options_is_reported_once(self):
+        refusing = self.SEES.replace('start = function(ctx) ctx.emit',
+                                     'start = function(ctx) if ctx.opts.a == nil then return false, "no a" end ctx.emit')
+        scenario = settings("zz-live=on") + """
+game.start()
+game.run(60)
+game.settings("format=1\\nzz-live=on\\nzz-live.b-c=x\\n")
+game.run(20)
+game.settings("format=1\\nzz-live=on\\nzz-live.b-c=y\\n")
+game.run(20)
+game.settings("format=1\\nzz-live=on\\nzz-live.a=1\\n")
+game.run(20)
+"""
+        events, _, _ = self.play(scenario, extra={"zz-live": refusing})
+        self.assertEqual(self.states(events, "zz-live"), ["refused", "on"])
 
     # -- bad input -------------------------------------------------------------------
 

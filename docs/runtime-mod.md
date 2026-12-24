@@ -37,6 +37,15 @@ A list under `"modules"`. Each entry:
 Also at the top level: `"runtime"` (version), `"format": 1`, and `"game_files"`: tested program file
 name → size in bytes. The runtime and palkit both refuse to turn on optimizations for any other size.
 
+Two things an entry may also have:
+
+- An option may have `"default": null` (no default in the Lua file either). It is then **absent** unless
+  `settings.txt` names it.
+- A module may set `live_options = true` in its Lua file. When only its options change, it is not
+  restarted: `ctx.opts` is replaced and the next `step` runs at once. Restarting would put its console
+  variables back and set them again. A value out of range still turns the module off. A module that
+  was refused is tried again when its options change, and the same refusal is written only once.
+
 ## settings.txt
 
 UTF-8 or ASCII, one `name=value` per line. `#` starts a comment. Unknown names, repeated names and values out of range are
@@ -82,6 +91,16 @@ A module that fails is switched off, undoes what it can, and reports `failed`. T
 - A `failed` module stays off until the game restarts.
 - While a world loads, modules that only change settings put them back (`off`, then `on` again).
   `far-sources` waits, and never touches an object from a world that is gone.
+
+## Console variables: who set a value matters
+
+The engine ranks who set a console variable (a named engine setting). A value set by a console
+command outranks the one set by the game's own menu (**Static**: Unreal Engine's set-by priority;
+not tried with Palworld's menu here).
+
+- A setting that palkit changed while the game runs **cannot be changed from the game's menu
+  again until the game is restarted**.
+- Putting a value back is also done by command, so it restores the value but not the menu's say over it.
 
 ## How it stays out of the game's way
 
