@@ -126,6 +126,23 @@ the table does not rest on the runtime's own log.
 - The profiler counted 84 streaming sources, 28 base camps and 841 work items.
 
 
+### What the mod itself costs
+
+**Runtime**, 2026-12-24, same server and world, no player. Processor time of the whole server in percent of
+one core; other test programs ran on the machine at the same time, so the numbers are rough.
+
+| Setup | Windows measured | Average | Lowest to highest |
+|---|---|---|---|
+| No mod loader | 3 starts, 45 s each | 121.6 | 108.0 to 129.4 |
+| UE4SS, no palkit mod | 3 starts, 45 s each | 121.8 | 103.8 to 135.6 |
+| PalkitRuntime, every module off | 4 times 30 s in one start | 131.4 | 125.7 to 136.5 |
+| Profiler, level low | 4 times 30 s in the same start | 133.4 | 130.6 to 134.5 |
+| Profiler, level high | 4 times 30 s in the same start | 132.5 | 130.4 to 135.5 |
+
+The differences are smaller than the spread, so no cost was shown and none is ruled out. Compare only rows from
+the same kind of start: the mod rows come from one single start. Short pauses do exist: one call at level `high`
+took 0.14 s. That is the cost of the mod, not a gain or loss in a player's game.
+
 ### A crash found in testing, and fixed
 
 The first proof run crashed the server about a minute after start (access violation, reading
@@ -151,6 +168,5 @@ Any mod that does this can crash the same way.
 - Switching to another world (only in the fake game of the unit tests).
 - A wrong program size in the real server (only in the unit tests).
 - FPS, hitches as a player sees them, and whether anything goes missing near a base with `far-sources` on.
-- What the runtime costs the server in CPU time: not measured here.
 - Long sessions. The longest run above is a few minutes.
 - Frame time of the render thread and time per Pal or per function: scripts cannot reach them.
