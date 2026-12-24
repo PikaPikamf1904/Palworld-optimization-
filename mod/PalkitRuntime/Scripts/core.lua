@@ -39,6 +39,7 @@ function core.boot(boot)
 
     local modules, rules, costs = {}, {}, {}
     local config, config_text = settings.parse(nil, {}), false
+    local reported = "" -- the problems of settings.txt that were already written down
     local settings_at, dirty = 0, false
     collectgarbage("stop")
     local released, in_turn, asked_at = true, false, 0
@@ -47,10 +48,12 @@ function core.boot(boot)
     local booted, next_world_check, next_cost = os.clock(), 0, os.clock() + COST_SECONDS
     local world_id, world_age, look = nil, 0, nil
     local delays = { n = 0, sum = 0, max = 0 }
-    local game_file, game_size, known_game = engine.game_file(folder)
+    local game_file, game_size, known_game, game_header = engine.game_file(folder)
+    local loaded = {} -- the pure decision files, read once
 
-    local function module_event(id, state, why)
-        log.push("module", id, { state = state, why = why })
+    -- reason: nil, or one of the words of REASONS in palkit/modules.py
+    local function module_event(id, state, why, reason)
+        log.push("module", id, { state = state, why = why, reason = reason })
     end
 
     local function account(id, seconds)
@@ -78,7 +81,7 @@ function core.boot(boot)
             modules[#modules + 1] = { def = def, state = "off", errors = 0, next_due = 0 }
             rules[id] = def.options
         else
-            module_event(id, "failed", "the module file could not be loaded: " .. tostring(def))
+            module_event(id, "failed", "the module file could not be loaded: " .. tostring(def), "file")
         end
     end
 
@@ -132,6 +135,10 @@ function core.boot(boot)
 
     local function context(m)
         local ctx = { id = m.def.id, state = {}, engine = engine }
+        ctx.load = function(name)
+            loaded[name] = loaded[name] or load(name)
+            return loaded[name]
+        end
         ctx.opts = config.options[m.def.id]
         ctx.limited = not known_game
         ctx.at = function(crumb) ctx.crumb = crumb end
@@ -152,7 +159,8 @@ function core.boot(boot)
         local ctx = m.ctx
         ctx.now, ctx.crumb = os.clock(), nil
         if look then
-            ctx.world, ctx.game_state, ctx.side, ctx.age = look.world, look.state, look.side, look.age
+            ctx.world, ctx.world_id, ctx.game_state = look.world, look.id, look.state
+            ctx.side, ctx.age = look.side, look.age
         end
         local ok, a, b = pcall(fn, ctx)
         account(m.def.id, os.clock() - ctx.now)
@@ -170,11 +178,11 @@ function core.boot(boot)
         return left
     end
 
-    local function fail(m, why)
+    local function fail(m, why, reason)
         local problem = undo(m)
         m.state = "failed" -- stays failed until the game is restarted
-        module_event(m.def.id, "failed", why)
-        if problem then module_event(m.def.id, "failed", "could not undo everything: " .. problem) end
+        module_event(m.def.id, "failed", why, reason)
+        if problem then module_event(m.def.id, "failed", "could not undo everything: " .. problem, reason) end
     end
 
     local function stop(m, why)
@@ -184,43 +192,51 @@ function core.boot(boot)
             module_event(m.def.id, "off", why)
         else
             m.state = "failed"
-            module_event(m.def.id, "failed", "could not undo everything: " .. problem)
+            module_event(m.def.id, "failed", "could not undo everything: " .. problem, "error")
         end
     end
 
+    -- Why this module may not run here: a sentence and its reason word, or nothing.
     local function refusal(def)
         if not def.sides[look.side] then
-            if look.side == "unknown" then return "cannot tell what kind of game this is" end
-            return "not made for this kind of game (" .. look.side .. ")"
+            if look.side == "unknown" then return "cannot tell what kind of game this is", "side" end
+            return "not made for this kind of game (" .. look.side .. ")", "side"
         end
-        if def.kind ~= "profiler" and not known_game then
-            if game_file == "" then return "untested game version: the game program was not found" end
-            return "untested game version: " .. game_file .. " is " .. game_size .. " bytes"
+        if def.kind == "profiler" or known_game then return end
+        if game_file == "" then return "untested game version: the game program was not found", "file" end
+        local size = engine.GAME_FILES[game_file]
+        if not size then
+            return "not tested enough: changes have only been tried on the Windows dedicated server, not with "
+                .. game_file .. " (" .. game_size .. " bytes)", "untested"
         end
+        if size ~= game_size then
+            return "untested game version: " .. game_file .. " is " .. game_size .. " bytes", "version"
+        end
+        return "untested game version: " .. game_file .. " has the tested size but not the tested header", "version"
     end
 
     -- Said once: a module with live options is tried again whenever an option changes.
-    local function refuse(m, why)
+    local function refuse(m, why, reason)
         m.state = "refused"
-        if m.refused_why ~= why then module_event(m.def.id, "refused", why) end
+        if m.refused_why ~= why then module_event(m.def.id, "refused", why, reason) end
         m.refused_why = why
     end
 
     local function start(m)
         m.signature = settings.signature(config.options[m.def.id])
-        local why = refusal(m.def)
+        local why, word = refusal(m.def)
         if why then
-            refuse(m, why)
+            refuse(m, why, word)
             return
         end
         m.originals, m.order, m.errors = {}, {}, 0
         m.ctx = context(m)
         local ok, result, reason = call(m, m.def.start)
         if not ok then
-            fail(m, "start: " .. result)
+            fail(m, "start: " .. result, "start")
         elseif result == false then
             undo(m)
-            refuse(m, reason)
+            refuse(m, reason, "start")
         else
             m.state, m.next_due, m.refused_why = "on", os.clock(), nil
             module_event(m.def.id, "on", "started")
@@ -264,7 +280,7 @@ function core.boot(boot)
                 if not ok then
                     m.errors = m.errors + 1
                     if m.errors >= (m.def.budget or 1) then
-                        fail(m, problem)
+                        fail(m, problem, "error")
                     else
                         module_event(m.def.id, "on", "error " .. m.errors .. " of " .. m.def.budget .. ": " .. problem)
                     end
@@ -324,6 +340,9 @@ function core.boot(boot)
                 side = look and look.side or "unknown",
                 game_file = game_file,
                 game_size = game_size,
+                game_time_stamp = game_header and game_header.time_stamp,
+                game_image_size = game_header and game_header.image_size,
+                game_checksum = game_header and game_header.checksum,
                 known_game = known_game,
             })
         end
@@ -379,7 +398,13 @@ function core.boot(boot)
         if text == config_text then return end
         config_text = text
         config = settings.parse(text, rules)
-        for _, problem in ipairs(config.problems) do log.push("setting", nil, problem) end
+        local parts = {}
+        for i, problem in ipairs(config.problems) do parts[i] = problem.name .. "\0" .. problem.why end
+        local problems = table.concat(parts, "\0")
+        if problems ~= reported then
+            reported = problems
+            for _, problem in ipairs(config.problems) do log.push("setting", nil, problem) end
+        end
         dirty = true
     end
 
